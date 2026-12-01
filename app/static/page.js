@@ -82,6 +82,7 @@ function show(view) {
   $("libraryToggle").setAttribute("aria-pressed", String(libraryShown()));
   if (view === "workspace") {
     $("original").hidden = score.blank || originalHidden();
+    drawOriginalButton();
     // A zoom that fits the page depends on how much room the pages have, which is only known now.
     restoreZoom();
     drawCursor();

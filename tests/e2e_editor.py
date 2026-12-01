@@ -1813,6 +1813,9 @@ def head_heights(page) -> list[float]:
 def test_concert_pitch(page, base: str, shots: Path | None, created: list[str]) -> None:
     score_id = written_melody(page, base, created, staff="trumpet", tune="cdef")
     check("concert pitch starts off", page.get_attribute("#concertPitch", "aria-pressed") == "false")
+    score_pane(page)
+    # It was offered on every score, where View ▸ Original sheet is only offered on one read from a sheet.
+    check("a score written here has no original sheet to show", page.is_disabled("#originalShow") and page.get_attribute("#originalShow", "aria-pressed") == "false")
     check("a trumpet in concert C reads D major", page.locator("#pages g.keySig g.keyAccid").count() == 2, page.locator("#pages g.keySig g.keyAccid").count())
     written = head_heights(page)
     step = page.evaluate("() => staffLines(document.querySelector('#pages g.staff')).step")
@@ -5719,6 +5722,27 @@ def test_the_original_sheet(page, base: str, shots: Path | None, created: list[s
     page.evaluate("() => { keepSetting('originalHeight', ''); originalRoom(''); }")
 
 
+def test_the_original_sheets_button(page, base: str, created: list[str]) -> None:
+    """The inspector's Original sheet was never shown pressed, though the original was there and View ▸
+    Original sheet was ticked, so it read as off, and pressing it to show the original hid it."""
+    page.goto(base)
+    page.set_input_files("#file", jazz_chart())
+    page.wait_for_selector("#pages svg", timeout=120000)
+    created.append(page.evaluate("() => scoreId"))
+    inspector_was_shown = page.is_visible("#inspector")
+    score_pane(page)
+    check("the inspector's Original sheet is pressed while the original is shown", page.is_visible("#original") and page.is_enabled("#originalShow") and page.get_attribute("#originalShow", "aria-pressed") == "true")
+    page.click("#originalShow")
+    check("pressing it hides the original, and says so as the menu does", page.is_hidden("#original") and page.get_attribute("#originalShow", "aria-pressed") == "false" and menu_ticked(page, "View", "Original sheet") == "false")
+    menu(page, "View", "Original sheet")
+    check("and the menu showing it again presses it", page.is_visible("#original") and page.get_attribute("#originalShow", "aria-pressed") == "true")
+    page.click("#originalClose")
+    check("as its own close button lets it go", page.is_hidden("#original") and page.get_attribute("#originalShow", "aria-pressed") == "false")
+    page.click("#originalShow")
+    if not inspector_was_shown:
+        page.click("#inspectorToggle")
+
+
 def test_marking_checked_with_things_still_listed(page, base: str, created: list[str]) -> None:
     """Mark as checked was taken at once with 13 chords and 21 bars still listed, and a checked sheet's
     chords are taught to the chord reader as right, so an early press taught wrong chords as confirmed."""
@@ -6148,6 +6172,7 @@ def main() -> None:
                 print("skip the checks that read a sheet (--no-reading)", flush=True)
             else:
                 test_the_original_sheet(page, base, arguments.shots, created)
+                test_the_original_sheets_button(page, base, created)
                 test_marking_checked_with_things_still_listed(page, base, created)
                 test_chords_to_check_are_stepped_through(page, base, arguments.shots, created)
                 test_recognized(page, base, arguments.shots, created)
