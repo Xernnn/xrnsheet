@@ -15,6 +15,10 @@ TARGET="$APPS_DIR/${APP_ID}.AppImage"
 UNPACK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/${APP_ID}"
 
 [[ -d node_modules ]] || npm ci
+# electron-builder names each build by its version and never removes one, so dist/ kept every
+# AppImage ever built, about 200 MB each. The installed copy is the one in ~/Applications, so only
+# this build is kept here.
+rm -rf dist
 npm run pack
 
 SOURCE="$(find dist -maxdepth 1 -name '*.AppImage' -type f -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
