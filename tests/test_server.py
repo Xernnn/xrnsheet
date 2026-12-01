@@ -1855,6 +1855,32 @@ def test_the_printable_score_and_parts_show_where_they_open(client, ready_score)
         assert 'filename="score.pdf"' in disposition if not query else "filename*=utf-8''score%20%28" in disposition, disposition
 
 
+def test_a_pdf_being_sent_isnt_written_over_by_the_next(client, ready_score, monkeypatch):
+    """Each PDF was drawn straight into the score's folder as score.pdf and sent from there. So one asked
+    for while another was still being sent, as Print and then PDF clicked one after the other, emptied
+    and rewrote the file the first was being read from, and the first came out cut short."""
+    while_writing = []
+
+    def drawn_as_rsvg_convert_draws(musicxml: str, out_path: Path) -> None:
+        with open(out_path, "wb") as file:  # It writes its output from the first byte, as it goes.
+            file.write(b"%PDF-1.7 the first pages")
+            file.flush()
+            for then in while_writing:
+                then()
+            file.write(b" and the rest %%EOF")
+
+    monkeypatch.setattr(server, "export_pdf", drawn_as_rsvg_convert_draws)
+    first = server.download_pdf(ready_score)
+    whole = Path(first.path).read_bytes()
+    seen = []
+    with open(first.path, "rb") as sending:  # The first is being sent as the second is drawn.
+        while_writing.append(lambda: seen.append(sending.read()))
+        server.download_pdf(ready_score)
+    while_writing.clear()
+    assert seen == [whole]
+    assert client.get(f"/api/scores/{ready_score}/score.pdf").content == whole
+
+
 def test_each_note_is_named_as_it_is_shown(client):
     """The inspector names a selected note from these: its pitch as the page shows it, and its length."""
     score_id = blank(client, clef="trumpet", measures=1)
