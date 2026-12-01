@@ -1049,10 +1049,11 @@ def test_a_selection_holding_both_ends_of_a_tie_is_respelled_once(client):
     assert [tie.get("type") for item in notes for tie in item.findall("tie")] == ["start", "stop"]
 
 
-def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client):
+def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client, monkeypatch):
     """Nothing reads them after a restart, so the page would wait for them forever."""
     stopped = server.JOB_DIR / ("d" * 32)
     stopped.mkdir()
+    (stopped / "upload.png").write_bytes(b"the photo, kept")
     server.write_status(stopped, "processing", "Reading page 2 of 3.")
     unreadable = server.JOB_DIR / ("e" * 32)
     unreadable.mkdir()
@@ -1061,8 +1062,14 @@ def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client):
     with TestClient(server.app):  # Starting the app is what notices them.
         pass
     data = client.get(f"/api/scores/{stopped.name}").json()
-    assert data["status"] == "failed" and "again" in data["message"]
+    # It said "Please open it again", beside a Try again that reads it from the file it kept.
+    assert data["status"] == "failed" and data["message"] and "open it" not in data["message"]
     assert client.get(f"/api/scores/{ready}").json()["status"] == "ready"
+    read_from = []
+    monkeypatch.setattr(server, "stopping", threading.Event())  # Started again, as after the restart.
+    monkeypatch.setattr(server, "recognize_job", lambda folder, upload: read_from.append(upload.read_bytes()))
+    assert client.post(f"/api/scores/{stopped.name}/retry").json() == {"id": stopped.name}
+    assert until(lambda: not server.line) and read_from == [b"the photo, kept"]
 
 
 def test_saved_files_keep_the_usual_permissions(client):
