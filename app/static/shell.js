@@ -150,7 +150,15 @@ function originalHidden() {
 function showOriginal(on) {
   keepSetting("original", on ? "shown" : "hidden");
   $("original").hidden = !on || !score || score.blank;
+  drawOriginalButton();
   drawCursor();
+}
+
+// The inspector's Original sheet is pressed while the original is shown, as View ▸ Original sheet is
+// ticked, and like it is offered only on a score read from a sheet.
+function drawOriginalButton() {
+  $("originalShow").setAttribute("aria-pressed", String(!$("original").hidden));
+  $("originalShow").disabled = !score || score.blank;
 }
 
 // Menus. An item is { label, keys, run, enabled, checked, items }, and null is a dividing line.
