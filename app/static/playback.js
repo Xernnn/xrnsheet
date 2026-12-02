@@ -470,9 +470,11 @@ function wavFile(samples, rate) {
   return new Blob([file], { type: "audio/wav" });
 }
 
+// The score's playback, or null if it couldn't be had, or another score was opened while it came.
 async function fetchPlayback() {
-  const data = await request(`/api/scores/${scoreId}/playback`).catch(() => null);
-  if (!data) return null;
+  const id = scoreId;
+  const data = await request(`/api/scores/${id}/playback`).catch(() => null);
+  if (!data || id !== scoreId) return null;
   playState.data = data;
   return data;
 }
@@ -750,7 +752,7 @@ function toggleLoop() {
 // The settings popup can set either end of the loop at the selected note, as MuseScore's can.
 function setLoopEnd(side) {
   const id = range ? (side === "first" ? range.first : range.last) : actionTarget();
-  if (!id) { message("Select a note or rest for the loop to start or end at."); return; }
+  if (!id) return;
   playState.loop = { first: playState.loop?.first ?? id, last: playState.loop?.last ?? id, [side]: id };
   playState.looping = true;
   drawPracticeState();
@@ -871,10 +873,11 @@ function popupFor(buttonId, popupId) {
   });
 }
 
-// Another score starts from its beginning, with no loop.
+// Another score starts from its beginning, with no loop. A Play still waiting for its notes and
+// recordings was the last score's, and doesn't start once they come.
 function forgetPlayback() {
   stopPlaying();
-  Object.assign(playState, { place: 0, looping: false, loop: null, data: null, chosen: null });
+  Object.assign(playState, { place: 0, looping: false, loop: null, data: null, chosen: null, starting: null });
   drawPracticeState();
   $("timeCounter").value = timeText(0);
   $("beatCounter").value = "1.1";
@@ -900,10 +903,15 @@ function setUpPlayback() {
   $("speed").addEventListener("input", event => setSpeed(event.target.value));
   $("speedValue").addEventListener("change", event => setSpeed(event.target.value));
   $("speedReset").addEventListener("click", () => setSpeed(100));
-  // A counter takes a new place when it's typed in, then Enter or a click elsewhere.
+  // A counter takes a new place when it's typed in, then Enter or a click elsewhere. Escape puts back
+  // what it showed before leaving it, which would otherwise go to the place typed.
   const typed = (id, read) => {
+    $(id).addEventListener("focus", event => { event.target.dataset.shown = event.target.value; });
     $(id).addEventListener("keydown", event => {
-      if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.target.blur(); }
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      if (event.key === "Escape") event.target.value = event.target.dataset.shown ?? event.target.value;
+      event.target.blur();
     });
     $(id).addEventListener("change", event => {
       const data = playState.data;

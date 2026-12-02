@@ -1805,6 +1805,72 @@ def test_instruments_and_layout(page, base: str, shots: Path | None, created: li
     check("again takes the break away", page.evaluate(bars_in_lines)[0] > 1, page.evaluate(bars_in_lines))
 
 
+def open_again(page, score_id: str) -> None:
+    """Open a score from the library as a click on its tile does, and wait for it to be drawn."""
+    page.evaluate("id => openScore(id)", score_id)
+    page.wait_for_selector("#pages g.note")
+    settle(page)
+
+
+def test_boxes_go_with_their_score(page, base: str, created: list[str]) -> None:
+    """A lyric or text box left open while another score was opened stayed over the new score, and
+    Enter wrote what it held into that score, on its note of the same id."""
+    first = written_melody(page, base, created, tune="cdef")
+    second = written_melody(page, base, created, tune="gabc")
+    open_again(page, first)
+    select_notes(page, 0)
+    page.keyboard.press("Control+l")
+    page.keyboard.type("la")
+    open_again(page, second)
+    check("a lyric box left open goes with the score it was opened in", page.is_hidden("#lyricInput"))
+    select_notes(page, 1)
+    page.keyboard.press("Control+t")
+    page.wait_for_selector("#editor:not([hidden])")
+    page.keyboard.type("dolce")
+    open_again(page, first)
+    check("and so does a text box", page.is_hidden("#editor"))
+    for box in ("#chordInput", "#lyricInput"):  # Whatever box is still open, finished as a person would.
+        if page.is_visible(box):
+            page.click(box)
+            page.keyboard.press("Enter")
+    settle(page)
+    check("neither wrote into the score opened after it", all(not any(saved_score(base, score_id).iter("lyric")) and not any(saved_score(base, score_id).iter("words")) for score_id in (first, second)))
+
+
+def test_a_play_pressed_as_the_score_closes(page, base: str, created: list[str]) -> None:
+    """Play waits for the score's playback and its recordings, a second or so the first time. A score
+    closed or another opened meanwhile was played anyway once they came, from the library, where
+    nothing could stop it."""
+    written_melody(page, base, created, tune="cdef")
+    page.evaluate("() => { window.realFetch ??= window.fetch; window.fetch = async (...asked) => { await new Promise(done => setTimeout(done, 400)); return window.realFetch(...asked); }; }")
+    page.click("#play")
+    page.click("#brand")  # The logo, which closes the score and goes to the library.
+    page.evaluate("() => { window.fetch = window.realFetch; }")
+    page.wait_for_timeout(1500)
+    check("a Play pressed just before the score is closed doesn't start once it's gone", page.evaluate("() => player === null && playState.starting === null && playState.data === null"))
+
+
+def test_escape_puts_back_what_was_typed(page, base: str, created: list[str]) -> None:
+    """Escape left the title and the position counters by blurring them, which kept what was typed:
+    the title was saved with it, and playback moved to the place typed."""
+    score_id = written_melody(page, base, created, tune="cdef")
+    score_pane(page)
+    before = page.input_value("#scoreTitle")
+    page.click("#scoreTitle")
+    page.keyboard.type("Oops")
+    page.keyboard.press("Escape")
+    settle(page)
+    check("Escape in the title puts back what it said, and saves nothing", page.input_value("#scoreTitle") == before and score_data(base, score_id)["title"] == before, (before, page.input_value("#scoreTitle")))
+    page.wait_for_function("() => playState.data")
+    shown, place = page.input_value("#beatCounter"), page.evaluate("() => [playState.place, playState.chosen]")
+    page.click("#beatCounter")
+    page.keyboard.press("Control+a")
+    page.keyboard.type("3.2")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    check("Escape in the position counter goes nowhere", page.input_value("#beatCounter") == shown and page.evaluate("() => [playState.place, playState.chosen]") == place, (shown, page.input_value("#beatCounter")))
+
+
 def head_heights(page) -> list[float]:
     """The height of each notehead on the page, top to bottom being smaller to larger."""
     return page.evaluate("""() => [...document.querySelectorAll("#pages g.note")].map(note => note.querySelector(".notehead").getBoundingClientRect().top)""")
@@ -1813,6 +1879,9 @@ def head_heights(page) -> list[float]:
 def test_concert_pitch(page, base: str, shots: Path | None, created: list[str]) -> None:
     score_id = written_melody(page, base, created, staff="trumpet", tune="cdef")
     check("concert pitch starts off", page.get_attribute("#concertPitch", "aria-pressed") == "false")
+    score_pane(page)
+    # It was offered on every score, where View ▸ Original sheet is only offered on one read from a sheet.
+    check("a score written here has no original sheet to show", page.is_disabled("#originalShow") and page.get_attribute("#originalShow", "aria-pressed") == "false")
     check("a trumpet in concert C reads D major", page.locator("#pages g.keySig g.keyAccid").count() == 2, page.locator("#pages g.keySig g.keyAccid").count())
     written = head_heights(page)
     step = page.evaluate("() => staffLines(document.querySelector('#pages g.staff')).step")
@@ -4387,7 +4456,7 @@ def test_piano_notation(page, base: str, shots: Path | None, created: list[str])
     rows = page.locator("#instrumentSlots .slot").evaluate_all("rows => rows.map(row => row.dataset.row)")
     check("a pianist's note has fingers and hands beside it", rows == ["Fingers", "Hand"], rows)
     page.keyboard.press("Control+f")
-    check("Ctrl+F asks for the fingers of the notes selected", page.is_visible("#chordInput") and "3 in turn" in page.get_attribute("#chordInput", "placeholder"), page.get_attribute("#chordInput", "placeholder"))
+    check("Ctrl+F asks for the fingers of the notes selected", page.is_visible("#chordInput") and page.get_attribute("#chordInput", "placeholder") == "135", page.get_attribute("#chordInput", "placeholder"))
     page.keyboard.type("135")
     page.keyboard.press("Enter")
     settle(page)
@@ -5001,7 +5070,7 @@ def test_practice(context, base: str, shots: Path | None, created: list[str]) ->
     page.locator("#practiceSpeed").fill("100")
     page.keyboard.press("Escape")
     waits = page.locator("#waitFor option").all_inner_texts()
-    check("playback can wait for the whole piano or one hand", waits == ["Nobody: just play", "Piano", "Piano, right hand", "Piano, left hand"], waits)
+    check("playback can wait for the whole piano or one hand", waits == ["Nobody", "Piano", "Piano, right hand", "Piano, left hand"], waits)
     page.select_option("#waitFor", "staff:0:1")
     page.wait_for_function("() => practice.midi === 'ready'")
     check("it says the MIDI keyboard is ready", "MIDI keyboard ready" in page.inner_text("#waitState"), page.inner_text("#waitState"))
@@ -5719,6 +5788,27 @@ def test_the_original_sheet(page, base: str, shots: Path | None, created: list[s
     page.evaluate("() => { keepSetting('originalHeight', ''); originalRoom(''); }")
 
 
+def test_the_original_sheets_button(page, base: str, created: list[str]) -> None:
+    """The inspector's Original sheet was never shown pressed, though the original was there and View ▸
+    Original sheet was ticked, so it read as off, and pressing it to show the original hid it."""
+    page.goto(base)
+    page.set_input_files("#file", jazz_chart())
+    page.wait_for_selector("#pages svg", timeout=120000)
+    created.append(page.evaluate("() => scoreId"))
+    inspector_was_shown = page.is_visible("#inspector")
+    score_pane(page)
+    check("the inspector's Original sheet is pressed while the original is shown", page.is_visible("#original") and page.is_enabled("#originalShow") and page.get_attribute("#originalShow", "aria-pressed") == "true")
+    page.click("#originalShow")
+    check("pressing it hides the original, and says so as the menu does", page.is_hidden("#original") and page.get_attribute("#originalShow", "aria-pressed") == "false" and menu_ticked(page, "View", "Original sheet") == "false")
+    menu(page, "View", "Original sheet")
+    check("and the menu showing it again presses it", page.is_visible("#original") and page.get_attribute("#originalShow", "aria-pressed") == "true")
+    page.click("#originalClose")
+    check("as its own close button lets it go", page.is_hidden("#original") and page.get_attribute("#originalShow", "aria-pressed") == "false")
+    page.click("#originalShow")
+    if not inspector_was_shown:
+        page.click("#inspectorToggle")
+
+
 def test_marking_checked_with_things_still_listed(page, base: str, created: list[str]) -> None:
     """Mark as checked was taken at once with 13 chords and 21 bars still listed, and a checked sheet's
     chords are taught to the chord reader as right, so an early press taught wrong chords as confirmed."""
@@ -6072,6 +6162,9 @@ def main() -> None:
             test_transposing(page, base, created)
             test_instruments_and_layout(page, base, arguments.shots, created)
             test_concert_pitch(page, base, arguments.shots, created)
+            test_boxes_go_with_their_score(page, base, created)
+            test_a_play_pressed_as_the_score_closes(page, base, created)
+            test_escape_puts_back_what_was_typed(page, base, created)
             test_continuous_view(page, base, arguments.shots, created)
             test_one_line_keeps_its_start_in_sight(page, base, arguments.shots, created)
             test_page_settings(page, base, arguments.shots, created)
@@ -6148,6 +6241,7 @@ def main() -> None:
                 print("skip the checks that read a sheet (--no-reading)", flush=True)
             else:
                 test_the_original_sheet(page, base, arguments.shots, created)
+                test_the_original_sheets_button(page, base, created)
                 test_marking_checked_with_things_still_listed(page, base, created)
                 test_chords_to_check_are_stepped_through(page, base, arguments.shots, created)
                 test_recognized(page, base, arguments.shots, created)

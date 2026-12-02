@@ -73,7 +73,7 @@ function drawPracticeChoices() {
   if (!score) return;
   const choices = practiceChoices();
   practice.hear = fillChoices($("practiceHear"), ["all", "Everything"], choices, practice.hear);
-  practice.waitFor = fillChoices($("waitFor"), ["off", "Nobody: just play"], choices, practice.waitFor);
+  practice.waitFor = fillChoices($("waitFor"), ["off", "Nobody"], choices, practice.waitFor);
 }
 
 // Both loop buttons, the metronome's and the speed, wherever they're shown.
