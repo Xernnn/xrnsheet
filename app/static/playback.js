@@ -470,9 +470,11 @@ function wavFile(samples, rate) {
   return new Blob([file], { type: "audio/wav" });
 }
 
+// The score's playback, or null if it couldn't be had, or another score was opened while it came.
 async function fetchPlayback() {
-  const data = await request(`/api/scores/${scoreId}/playback`).catch(() => null);
-  if (!data) return null;
+  const id = scoreId;
+  const data = await request(`/api/scores/${id}/playback`).catch(() => null);
+  if (!data || id !== scoreId) return null;
   playState.data = data;
   return data;
 }
@@ -871,10 +873,11 @@ function popupFor(buttonId, popupId) {
   });
 }
 
-// Another score starts from its beginning, with no loop.
+// Another score starts from its beginning, with no loop. A Play still waiting for its notes and
+// recordings was the last score's, and doesn't start once they come.
 function forgetPlayback() {
   stopPlaying();
-  Object.assign(playState, { place: 0, looping: false, loop: null, data: null, chosen: null });
+  Object.assign(playState, { place: 0, looping: false, loop: null, data: null, chosen: null, starting: null });
   drawPracticeState();
   $("timeCounter").value = timeText(0);
   $("beatCounter").value = "1.1";
