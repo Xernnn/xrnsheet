@@ -35,9 +35,19 @@ function glyphIcon(codes, space = 5, frame = null) {
 // Edits run one at a time, in the order they were asked for. Anything that changes where the
 // next edit lands, such as a note length or a cursor move, has to wait its turn here too, or a
 // quick typist's choice reaches notes that are still waiting to be sent.
+// An edit belongs to the score open when it was asked for. Notes are named the same way in every
+// score, note0, note1 and so on, so one still waiting when another score is opened is dropped,
+// rather than made to that score's notes of the same names.
 function enqueue(task) {
-  queue = queue.then(task).catch(error => message(error.message));
+  const turn = opened;
+  queue = queue.then(() => (turn === opened ? task() : undefined)).catch(error => { if (!error.overtaken) message(error.message); });
   return queue;
+}
+
+// An edit's answer that comes back once another score has been opened is the last score's, and isn't
+// drawn: it would show that score's music under this one's name, for the next edit to go astray from.
+function overtaken() {
+  return Object.assign(new Error(""), { overtaken: true });
 }
 
 // Every request to the server comes through here, and gives the answer or throws a short reason:
@@ -935,7 +945,9 @@ function select(id) {
 }
 
 async function send(path, body) {
+  const turn = opened;
   const data = await postJson(`/api/scores/${scoreId}/${path}`, body || undefined);
+  if (turn !== opened) throw overtaken(); // Saved to the score it was made in, which isn't open now.
   const before = editor.cursor;
   receive(data);
   if (editor.on && path !== "undo" && path !== "redo") {
