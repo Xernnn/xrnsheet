@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="Node isn't installed")
 
 SETUP = """
 let queue = Promise.resolve();
-let scoreId = "s", score = null, selected = "note1", editing = null, hint = "";
+let scoreId = "s", score = null, selected = "note1", editing = null, hint = "", opened = 0;
 let range = { first: "note1", last: "note2", ids: ["note1", "note2"] };
 let clipboard = [{ type: "whole" }];
 const AFTER = "after:";
@@ -77,6 +77,40 @@ def test_a_cut_copies_and_then_deletes():
 
 def test_a_copy_still_copies_on_its_own():
     assert run("copySelection", copy_fails=False) == {"asked": ["copy"], "shown": [], "clipboard": [{"type": "quarter"}]}
+
+
+def test_edits_asked_for_in_one_score_go_nowhere_else_once_another_is_opened():
+    """Edits run one at a time, and each read which score was open only when its turn came. So edits
+    still waiting when another score was opened were made to that one, on its notes of the same ids,
+    note0, note1 and so on; and an edit's answer that came back after it was opened drew the old
+    score's music under the new one's name, for the next edit to go astray from there."""
+    program = SETUP + page_functions() + STAND_INS + """
+        const received = [];
+        function receive(data) { received.push(data); }
+        async function fetch(url) {
+          asked.push(url);
+          await new Promise(resolve => setTimeout(resolve, 30));
+          return { ok: true, json: async () => ({ title: "Song" }) };
+        }
+        (async () => {
+          enqueue(() => send("title", { title: "Song" }));
+          enqueue(() => send("notes/note1", { action: "up" }));
+          enqueue(() => send("notes/note1", { action: "up" }));
+          await new Promise(resolve => setTimeout(resolve, 0)); // The first is on its way, the others wait.
+          opened++;
+          scoreId = "t";
+          await new Promise(resolve => setTimeout(resolve, 150));
+          await queue;
+          enqueue(() => send("notes/note1", { action: "down" })); // One asked for in the score now open.
+          await queue;
+          console.log(JSON.stringify({ asked, shown, received }));
+        })();
+    """
+    assert run_script(program) == {
+        "asked": ["/api/scores/s/title", "/api/scores/t/notes/note1"],
+        "shown": [],
+        "received": [{"title": "Song"}],
+    }
 
 
 def run_script(program: str) -> object:
