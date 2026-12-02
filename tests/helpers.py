@@ -1,6 +1,15 @@
-"""Small MusicXML files for tests, written by hand so each test shows exactly what it uses."""
+"""Small MusicXML files for tests, written by hand so each test shows exactly what it uses, and the mark
+for the tests that need PyTorch."""
 
+import importlib.util
 import xml.etree.ElementTree as ET
+
+import pytest
+
+# PyTorch is only for training and exporting the readers; reading a sheet doesn't load it. So where it
+# isn't installed, the tests that train, or run a reader as training does, skip.
+TORCH = importlib.util.find_spec("torch") is not None
+needs_torch = pytest.mark.skipif(not TORCH, reason="needs PyTorch, which is only for training")
 
 HEADER = '<?xml version="1.0"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>x</part-name></score-part></part-list><part id="P1">'
 FOOTER = "</part></score-partwise>"
