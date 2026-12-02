@@ -903,10 +903,15 @@ function setUpPlayback() {
   $("speed").addEventListener("input", event => setSpeed(event.target.value));
   $("speedValue").addEventListener("change", event => setSpeed(event.target.value));
   $("speedReset").addEventListener("click", () => setSpeed(100));
-  // A counter takes a new place when it's typed in, then Enter or a click elsewhere.
+  // A counter takes a new place when it's typed in, then Enter or a click elsewhere. Escape puts back
+  // what it showed before leaving it, which would otherwise go to the place typed.
   const typed = (id, read) => {
+    $(id).addEventListener("focus", event => { event.target.dataset.shown = event.target.value; });
     $(id).addEventListener("keydown", event => {
-      if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.target.blur(); }
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      if (event.key === "Escape") event.target.value = event.target.dataset.shown ?? event.target.value;
+      event.target.blur();
     });
     $(id).addEventListener("change", event => {
       const data = playState.data;

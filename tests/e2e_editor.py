@@ -1850,6 +1850,27 @@ def test_a_play_pressed_as_the_score_closes(page, base: str, created: list[str])
     check("a Play pressed just before the score is closed doesn't start once it's gone", page.evaluate("() => player === null && playState.starting === null && playState.data === null"))
 
 
+def test_escape_puts_back_what_was_typed(page, base: str, created: list[str]) -> None:
+    """Escape left the title and the position counters by blurring them, which kept what was typed:
+    the title was saved with it, and playback moved to the place typed."""
+    score_id = written_melody(page, base, created, tune="cdef")
+    score_pane(page)
+    before = page.input_value("#scoreTitle")
+    page.click("#scoreTitle")
+    page.keyboard.type("Oops")
+    page.keyboard.press("Escape")
+    settle(page)
+    check("Escape in the title puts back what it said, and saves nothing", page.input_value("#scoreTitle") == before and score_data(base, score_id)["title"] == before, (before, page.input_value("#scoreTitle")))
+    page.wait_for_function("() => playState.data")
+    shown, place = page.input_value("#beatCounter"), page.evaluate("() => [playState.place, playState.chosen]")
+    page.click("#beatCounter")
+    page.keyboard.press("Control+a")
+    page.keyboard.type("3.2")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    check("Escape in the position counter goes nowhere", page.input_value("#beatCounter") == shown and page.evaluate("() => [playState.place, playState.chosen]") == place, (shown, page.input_value("#beatCounter")))
+
+
 def head_heights(page) -> list[float]:
     """The height of each notehead on the page, top to bottom being smaller to larger."""
     return page.evaluate("""() => [...document.querySelectorAll("#pages g.note")].map(note => note.querySelector(".notehead").getBoundingClientRect().top)""")
@@ -6143,6 +6164,7 @@ def main() -> None:
             test_concert_pitch(page, base, arguments.shots, created)
             test_boxes_go_with_their_score(page, base, created)
             test_a_play_pressed_as_the_score_closes(page, base, created)
+            test_escape_puts_back_what_was_typed(page, base, created)
             test_continuous_view(page, base, arguments.shots, created)
             test_one_line_keeps_its_start_in_sight(page, base, arguments.shots, created)
             test_page_settings(page, base, arguments.shots, created)
