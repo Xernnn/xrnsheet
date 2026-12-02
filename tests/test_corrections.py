@@ -4,13 +4,18 @@ import xml.etree.ElementTree as ET
 import cv2
 import numpy as np
 import pytest
-import torch
+from helpers import TORCH, needs_torch
 
 from bench.real_report import choose_sheets, pool
 from bench.score import Score
-from chords import corrections, retrain
+from chords import corrections
 from chords.metrics import mcnemar_exact
 from chords.render import HEIGHT
+
+if TORCH:
+    import torch
+
+    from chords import retrain
 
 
 def recognized(measure, onset, chord, text=None, box=(10, 10, 60, 40), page=1):
@@ -181,22 +186,26 @@ def test_mcnemar_matches_the_published_results():
     assert mcnemar_exact(5, 5) == 1.0
 
 
+@needs_torch
 def test_an_empty_label_means_no_chord_is_the_right_reading():
     assert retrain.same_answer("", "") and retrain.same_answer("xyz", "")
     assert not retrain.same_answer("Cm7", "")
     assert retrain.same_answer("C-7", "Cm7") and not retrain.same_answer("", "Cm7")
 
 
+@needs_torch
 def test_too_few_held_out_chords_blocks_promotion():
     passed, reason = retrain.decide([False] * 10, [True] * 10, 0.999)
     assert not passed and "10 held-out" in reason
 
 
+@needs_torch
 def test_a_synthetic_regression_blocks_promotion():
     passed, reason = retrain.decide([False] * 40, [True] * 40, 0.95)
     assert not passed and "synthetic" in reason
 
 
+@needs_torch
 def test_a_small_gain_could_be_chance():
     old = [True] * 30 + [False] * 10
     new = [True] * 29 + [False] + [True] * 3 + [False] * 7
@@ -204,17 +213,20 @@ def test_a_small_gain_could_be_chance():
     assert not passed and "chance" in reason
 
 
+@needs_torch
 def test_getting_worse_blocks_promotion():
     passed, reason = retrain.decide([True] * 40, [True] * 30 + [False] * 10, 0.999)
     assert not passed and "isn't better" in reason
 
 
+@needs_torch
 def test_a_clear_win_is_promoted():
     old = [True] * 25 + [False] * 15
     passed, _ = retrain.decide(old, [True] * 40, 0.999)
     assert passed
 
 
+@needs_torch
 def test_real_images_join_a_synthetic_batch():
     fake = (torch.ones(2, 1, HEIGHT, 100), torch.tensor([100, 100]), torch.tensor([1, 2]), torch.tensor([1, 1]))
     images = [np.full((HEIGHT, 140), 255, np.uint8)]
@@ -223,6 +235,7 @@ def test_real_images_join_a_synthetic_batch():
     assert len(targets) == 3 and lengths.tolist() == [1, 1, 1]
 
 
+@needs_torch
 def test_a_not_a_chord_example_adds_an_empty_target():
     fake = (torch.ones(1, 1, HEIGHT, 100), torch.tensor([100]), torch.tensor([1]), torch.tensor([1]))
     _, _, targets, lengths = retrain.join_batches(fake, [np.full((HEIGHT, 90), 255, np.uint8)], [""])

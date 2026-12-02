@@ -4,18 +4,22 @@ import xml.etree.ElementTree as ET
 import cv2
 import numpy as np
 import pytest
-import torch
+from helpers import TORCH, needs_torch
 
 import score
 from chords.metrics import edit_distance
 from notes import render
 from notes.build import build_score
-from notes.evaluate import confusion_counts
-from notes.model import NoteReader, decode, to_batch
 from notes.staves import STRIP_HEIGHT, crop_staff, find_staves
-from notes.train import fit_memory, token_error
 from notes.vocab import BLANK, TOKEN_INDEX, TOKENS, Reading, key_alteration, length_of, position_to_pitch
 from pipeline.musicxml import read_measures, to_text
+
+if TORCH:
+    import torch
+
+    from notes.evaluate import confusion_counts
+    from notes.model import NoteReader, decode, to_batch
+    from notes.train import fit_memory, token_error
 
 
 def reading(*tokens: str) -> Reading:
@@ -125,6 +129,7 @@ def test_generated_labels_rebuild_the_exact_score(tmp_path):
         assert result.note_f1 == 1.0 and result.truth_notes == result.predicted_notes
 
 
+@needs_torch
 def test_decoding_merges_repeats_and_reports_positions():
     indices = [BLANK, 1, 1, 1, BLANK, 1, BLANK]
     log_probabilities = torch.full((1, len(indices), len(TOKENS)), -20.0)
@@ -135,6 +140,7 @@ def test_decoding_merges_repeats_and_reports_positions():
     assert result.xs == [10.0, 22.0]  # The middles of slices 1 to 4 and 5 to 6, at four pixels each.
 
 
+@needs_torch
 def test_decoding_stops_at_the_strip_length():
     log_probabilities = torch.full((1, 4, len(TOKENS)), -20.0)
     log_probabilities[0, :, 1] = 0.0
@@ -142,6 +148,7 @@ def test_decoding_stops_at_the_strip_length():
     assert decode(log_probabilities, torch.tensor([3]))[0].tokens == [TOKENS[1]]
 
 
+@needs_torch
 def test_the_model_keeps_height_and_returns_one_prediction_per_slice():
     model = NoteReader().eval()
     strips = [np.full((STRIP_HEIGHT, 200), 255, np.uint8), np.full((STRIP_HEIGHT, 120), 255, np.uint8)]
@@ -150,6 +157,7 @@ def test_the_model_keeps_height_and_returns_one_prediction_per_slice():
     assert log_probabilities.shape == (2, 50, len(TOKENS)) and lengths.tolist() == [50, 30]
 
 
+@needs_torch
 def test_the_features_keep_a_note_at_its_height():
     """Average pooling would throw pitch away, so a higher note must show in a higher row."""
     model = NoteReader().eval()
@@ -201,21 +209,25 @@ def test_a_strip_position_maps_back_to_the_page():
     assert left + column / scale == pytest.approx(700, abs=6)
 
 
+@needs_torch
 def test_wide_batches_are_cut_to_fit_memory():
     wide = [(np.zeros((96, 1900), np.uint8), [])] * 24
     assert 1 <= len(fit_memory(wide)) < 24
 
 
+@needs_torch
 def test_token_error_counts_edits_per_true_token():
     assert token_error([["a", "b"]], [["a", "b", "c", "d"]]) == 0.5
     assert edit_distance(["note:1:4"], ["note:2:4"]) == 1
 
 
+@needs_torch
 def test_confusions_separate_pitch_from_rhythm_mistakes():
     counts = confusion_counts([["note:3:4", "bar"], ["note:3:8"]], [["note:4:4", "bar"], ["note:3:4"]])
     assert counts["note_total"] == 2 and counts["note_wrong"] == 2
     assert counts["note_wrong_pitch"] == 1 and counts["note_wrong_length"] == 1 and counts["bar_wrong"] == 0
 
 
+@needs_torch
 def test_a_strip_of_the_wrong_length_is_set_aside():
     assert confusion_counts([["bar"]], [["bar", "bar"]])["length_mismatch"] == 1
