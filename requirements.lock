@@ -45,7 +45,7 @@ pydantic==2.14.3
 pydantic_core==2.50.4
 Pygments==2.21.0
 pyparsing==3.3.3
-pypdfium2==5.15.1
+pypdfium2==5.15.2
 pytest==9.2.0
 python-dateutil==4.0.0
 python-multipart==0.0.33
