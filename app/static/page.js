@@ -35,9 +35,19 @@ function glyphIcon(codes, space = 5, frame = null) {
 // Edits run one at a time, in the order they were asked for. Anything that changes where the
 // next edit lands, such as a note length or a cursor move, has to wait its turn here too, or a
 // quick typist's choice reaches notes that are still waiting to be sent.
+// An edit belongs to the score open when it was asked for. Notes are named the same way in every
+// score, note0, note1 and so on, so one still waiting when another score is opened is dropped,
+// rather than made to that score's notes of the same names.
 function enqueue(task) {
-  queue = queue.then(task).catch(error => message(error.message));
+  const turn = opened;
+  queue = queue.then(() => (turn === opened ? task() : undefined)).catch(error => { if (!error.overtaken) message(error.message); });
   return queue;
+}
+
+// An edit's answer that comes back once another score has been opened is the last score's, and isn't
+// drawn: it would show that score's music under this one's name, for the next edit to go astray from.
+function overtaken() {
+  return Object.assign(new Error(""), { overtaken: true });
 }
 
 // Every request to the server comes through here, and gives the answer or throws a short reason:
@@ -82,6 +92,7 @@ function show(view) {
   $("libraryToggle").setAttribute("aria-pressed", String(libraryShown()));
   if (view === "workspace") {
     $("original").hidden = score.blank || originalHidden();
+    drawOriginalButton();
     // A zoom that fits the page depends on how much room the pages have, which is only known now.
     restoreZoom();
     drawCursor();
@@ -334,6 +345,7 @@ function openScore(id) {
   // notes in this one, and letters typed straight away would be written there.
   setInput(false);
   select(null);
+  closeBoxes();
   // It opens at its beginning, with its title in sight. The desk would otherwise keep the scroll it
   // had in the last score, as far down as this one goes, cutting its first system under the top bar.
   $("desk").scrollTop = $("desk").scrollLeft = 0;
@@ -348,12 +360,20 @@ function openScore(id) {
   return poll();
 }
 
+// A lyric, chord or text box open over the score goes with it. Left open over the next score, Enter
+// wrote what it held into that one, on its note of the same name.
+function closeBoxes() {
+  closeEditor();
+  closeLyric();
+}
+
 // The score stays where it is, as it's saved with every edit, and the library lists it. The library
 // is an entry of its own in the window's history, so Back opens the score again, unless the score
 // has gone, which takes its entry with it.
 function closeScore(gone = false) {
   opened++;
   forgetPlayback();
+  closeBoxes();
   if (location.hash) history[gone ? "replaceState" : "pushState"](null, "", location.pathname + location.search);
   scoreId = null;
   score = null;
@@ -934,7 +954,9 @@ function select(id) {
 }
 
 async function send(path, body) {
+  const turn = opened;
   const data = await postJson(`/api/scores/${scoreId}/${path}`, body || undefined);
+  if (turn !== opened) throw overtaken(); // Saved to the score it was made in, which isn't open now.
   const before = editor.cursor;
   receive(data);
   if (editor.on && path !== "undo" && path !== "redo") {
@@ -967,7 +989,7 @@ function openEditor(rect, index, text, noteId = null) {
   $("editorError").hidden = true;
   $("chordDelete").hidden = index === null;
   $("chordInput").hidden = $("chordSave").hidden = false;
-  $("chordInput").placeholder = "e.g. Bbmaj7";
+  $("chordInput").placeholder = "Bbmaj7";
   const width = $("editor").offsetWidth;
   const height = $("editor").offsetHeight;
   $("editor").style.left = `${Math.max(8, Math.min(rect.left + scrollX, innerWidth - width - 8))}px`;

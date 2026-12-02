@@ -27,7 +27,7 @@ const MARK_NAMES = {
 };
 // Words a mark is known by, where its kind alone doesn't say: a line's, or a position's.
 const MARK_WORDS = [[/^P\.M\.$/, "Palm mute"], [/^let ring$/, "Let ring"], [/^sul (pont\.|tasto)$/, "Sul ponticello or tasto"], [/^sul /, "String to play on"], [/ pos\.$/, "Position"], [/^(pizz\.|arco)$/, "Pizzicato or arco"], [/^[RL]\.H\.$/, "Hand"]];
-const EXPRESSIONS = { staff: "Text, e.g. solo", expression: "Expression, e.g. dolce" };
+const EXPRESSIONS = { staff: "Text", expression: "Expression" };
 // While entering notes, `tab` says the cursor is on a tablature staff, at `string`.
 const editor = { on: false, type: "quarter", dots: 0, voice: 1, cursor: null, last: null, trail: [], future: [], tab: false, string: 1 };
 const FRET_PAUSE_MS = 600; // A second digit typed this soon after the first makes a two-digit fret.

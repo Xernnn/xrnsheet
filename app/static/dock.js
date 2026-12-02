@@ -44,13 +44,9 @@ function drawDock() {
   drawCursor();
 }
 
-// What the instrument panel is showing, and what a press on it does just now, in a word or two.
+// The part the instrument panel is showing, or that a press on it writes a note.
 function trayNote() {
-  const part = partLabel(activePart());
-  if (practice.follower) return `${part} · Play along`;
-  if (editor.on) return "✎ Writing";
-  if (!range && actionTarget() && currentMode() !== "practice") return `${part} · Changes the note`;
-  return part;
+  return editor.on ? "✎ Writing" : partLabel(activePart());
 }
 
 function showDock(name) {

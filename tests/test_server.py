@@ -1049,10 +1049,11 @@ def test_a_selection_holding_both_ends_of_a_tie_is_respelled_once(client):
     assert [tie.get("type") for item in notes for tie in item.findall("tie")] == ["start", "stop"]
 
 
-def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client):
+def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client, monkeypatch):
     """Nothing reads them after a restart, so the page would wait for them forever."""
     stopped = server.JOB_DIR / ("d" * 32)
     stopped.mkdir()
+    (stopped / "upload.png").write_bytes(b"the photo, kept")
     server.write_status(stopped, "processing", "Reading page 2 of 3.")
     unreadable = server.JOB_DIR / ("e" * 32)
     unreadable.mkdir()
@@ -1061,8 +1062,14 @@ def test_sheets_still_being_read_when_the_app_stopped_are_marked_failed(client):
     with TestClient(server.app):  # Starting the app is what notices them.
         pass
     data = client.get(f"/api/scores/{stopped.name}").json()
-    assert data["status"] == "failed" and "again" in data["message"]
+    # It said "Please open it again", beside a Try again that reads it from the file it kept.
+    assert data["status"] == "failed" and data["message"] and "open it" not in data["message"]
     assert client.get(f"/api/scores/{ready}").json()["status"] == "ready"
+    read_from = []
+    monkeypatch.setattr(server, "stopping", threading.Event())  # Started again, as after the restart.
+    monkeypatch.setattr(server, "recognize_job", lambda folder, upload: read_from.append(upload.read_bytes()))
+    assert client.post(f"/api/scores/{stopped.name}/retry").json() == {"id": stopped.name}
+    assert until(lambda: not server.line) and read_from == [b"the photo, kept"]
 
 
 def test_saved_files_keep_the_usual_permissions(client):
@@ -1853,6 +1860,32 @@ def test_the_printable_score_and_parts_show_where_they_open(client, ready_score)
         assert disposition.startswith("inline;"), disposition
         # Named after the score, untitled here, and a part after its instrument too, as "score (Violin).pdf".
         assert 'filename="score.pdf"' in disposition if not query else "filename*=utf-8''score%20%28" in disposition, disposition
+
+
+def test_a_pdf_being_sent_isnt_written_over_by_the_next(client, ready_score, monkeypatch):
+    """Each PDF was drawn straight into the score's folder as score.pdf and sent from there. So one asked
+    for while another was still being sent, as Print and then PDF clicked one after the other, emptied
+    and rewrote the file the first was being read from, and the first came out cut short."""
+    while_writing = []
+
+    def drawn_as_rsvg_convert_draws(musicxml: str, out_path: Path) -> None:
+        with open(out_path, "wb") as file:  # It writes its output from the first byte, as it goes.
+            file.write(b"%PDF-1.7 the first pages")
+            file.flush()
+            for then in while_writing:
+                then()
+            file.write(b" and the rest %%EOF")
+
+    monkeypatch.setattr(server, "export_pdf", drawn_as_rsvg_convert_draws)
+    first = server.download_pdf(ready_score)
+    whole = Path(first.path).read_bytes()
+    seen = []
+    with open(first.path, "rb") as sending:  # The first is being sent as the second is drawn.
+        while_writing.append(lambda: seen.append(sending.read()))
+        server.download_pdf(ready_score)
+    while_writing.clear()
+    assert seen == [whole]
+    assert client.get(f"/api/scores/{ready_score}/score.pdf").content == whole
 
 
 def test_each_note_is_named_as_it_is_shown(client):

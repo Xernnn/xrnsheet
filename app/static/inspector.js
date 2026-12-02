@@ -254,7 +254,13 @@ function setUpInspector() {
   $("breakButton").addEventListener("click", () => barAction("break"));
   for (const id of ["scoreTitle", "scoreComposer"]) {
     $(id).addEventListener("change", saveTitleFields);
-    $(id).addEventListener("keydown", event => { if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); if (event.key === "Escape") drawTitle(); event.target.blur(); } });
+    // Escape puts back what the score says before leaving the field, which would otherwise save what was typed.
+    $(id).addEventListener("keydown", event => {
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      if (event.key === "Escape") event.target.value = (id === "scoreTitle" ? score?.title : score?.composer) ?? "";
+      event.target.blur();
+    });
   }
   $("inspector").addEventListener("click", event => event.target.closest("button")?.blur());
   if (readSetting("inspector", "shown") === "hidden") document.body.classList.add("inspectorHidden");

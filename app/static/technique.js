@@ -364,7 +364,7 @@ function askForFingers() {
     if (!notes.length) { message("Choose the notes to finger first."); return; }
     openEditor(headBox(document.getElementById(notes[0])), null, "");
     editing = { newMark: { action: "fingering", notes } };
-    $("chordInput").placeholder = notes.length > 1 ? `Fingers: one for all, or ${notes.length} in turn, e.g. ${"1352".slice(0, Math.min(notes.length, 4))}` : "Finger, e.g. 3";
+    $("chordInput").placeholder = notes.length > 1 ? "1352".slice(0, Math.min(notes.length, 4)) : "3";
   });
 }
 

@@ -77,7 +77,7 @@ VERSIONS_KEPT = 100  # The versions an edit leaves to undo to, besides the first
 NO_STAVES = "No staves were found. Try a sharper, straighter photo."
 LOCKED_PDF = "That PDF asks for a password. Open a copy saved without one."
 BROKEN_PDF = "That PDF couldn't be opened."
-INTERRUPTED = "The app was closed before this sheet was read. Please open it again."
+INTERRUPTED = "The app was closed before this sheet was read."  # Try again, beside it, reads it from its file.
 MISSING_READERS = f"The readers aren't downloaded. Run {FETCH_MODELS} in xrnsheet's folder, then Try again."
 SOURCE_FILE = "source.json"  # The name of the file a sheet is read from, to call it by until it has a title.
 CANCEL_WAIT_SECONDS = 10  # How long a cancel waits for the page being read to stop, which is usually at once.
@@ -1830,8 +1830,15 @@ def download_pdf(score_id: str, part: int | None = None) -> FileResponse:
         saved = download_name(root, f" ({player}).pdf" if player else f" (part {part + 1}).pdf")
     path = folder / name
     shown = concert.shown(root)
-    # Printed as it's shown, at concert pitch if that's chosen, and with the lines the page has.
-    export_pdf(with_lines(to_text(shown), remembered_starts(folder, shown, "page") if part is None else []), path)
+    # Printed as it's shown, at concert pitch if that's chosen, and with the lines the page has. It's
+    # drawn beside its place and then put there whole, as write_whole does: drawn in place, a second
+    # asked for while the first was still being sent emptied the file the first was sent from.
+    drawing = path.with_name(f".{name}.{uuid.uuid4().hex}")
+    try:
+        export_pdf(with_lines(to_text(shown), remembered_starts(folder, shown, "page") if part is None else []), drawing)
+        os.replace(drawing, path)
+    finally:
+        drawing.unlink(missing_ok=True)
     # Shown where it opens, as Print and Parts open it in a window of its own to print from. As an
     # attachment, Chromium and the desktop app would only offer to save it. Export PDF still saves
     # it, as its link says to.
