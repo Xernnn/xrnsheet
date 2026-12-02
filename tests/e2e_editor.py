@@ -1837,6 +1837,19 @@ def test_boxes_go_with_their_score(page, base: str, created: list[str]) -> None:
     check("neither wrote into the score opened after it", all(not any(saved_score(base, score_id).iter("lyric")) and not any(saved_score(base, score_id).iter("words")) for score_id in (first, second)))
 
 
+def test_a_play_pressed_as_the_score_closes(page, base: str, created: list[str]) -> None:
+    """Play waits for the score's playback and its recordings, a second or so the first time. A score
+    closed or another opened meanwhile was played anyway once they came, from the library, where
+    nothing could stop it."""
+    written_melody(page, base, created, tune="cdef")
+    page.evaluate("() => { window.realFetch ??= window.fetch; window.fetch = async (...asked) => { await new Promise(done => setTimeout(done, 400)); return window.realFetch(...asked); }; }")
+    page.click("#play")
+    page.click("#brand")  # The logo, which closes the score and goes to the library.
+    page.evaluate("() => { window.fetch = window.realFetch; }")
+    page.wait_for_timeout(1500)
+    check("a Play pressed just before the score is closed doesn't start once it's gone", page.evaluate("() => player === null && playState.starting === null && playState.data === null"))
+
+
 def head_heights(page) -> list[float]:
     """The height of each notehead on the page, top to bottom being smaller to larger."""
     return page.evaluate("""() => [...document.querySelectorAll("#pages g.note")].map(note => note.querySelector(".notehead").getBoundingClientRect().top)""")
@@ -6129,6 +6142,7 @@ def main() -> None:
             test_instruments_and_layout(page, base, arguments.shots, created)
             test_concert_pitch(page, base, arguments.shots, created)
             test_boxes_go_with_their_score(page, base, created)
+            test_a_play_pressed_as_the_score_closes(page, base, created)
             test_continuous_view(page, base, arguments.shots, created)
             test_one_line_keeps_its_start_in_sight(page, base, arguments.shots, created)
             test_page_settings(page, base, arguments.shots, created)
