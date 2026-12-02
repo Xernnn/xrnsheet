@@ -1805,6 +1805,38 @@ def test_instruments_and_layout(page, base: str, shots: Path | None, created: li
     check("again takes the break away", page.evaluate(bars_in_lines)[0] > 1, page.evaluate(bars_in_lines))
 
 
+def open_again(page, score_id: str) -> None:
+    """Open a score from the library as a click on its tile does, and wait for it to be drawn."""
+    page.evaluate("id => openScore(id)", score_id)
+    page.wait_for_selector("#pages g.note")
+    settle(page)
+
+
+def test_boxes_go_with_their_score(page, base: str, created: list[str]) -> None:
+    """A lyric or text box left open while another score was opened stayed over the new score, and
+    Enter wrote what it held into that score, on its note of the same id."""
+    first = written_melody(page, base, created, tune="cdef")
+    second = written_melody(page, base, created, tune="gabc")
+    open_again(page, first)
+    select_notes(page, 0)
+    page.keyboard.press("Control+l")
+    page.keyboard.type("la")
+    open_again(page, second)
+    check("a lyric box left open goes with the score it was opened in", page.is_hidden("#lyricInput"))
+    select_notes(page, 1)
+    page.keyboard.press("Control+t")
+    page.wait_for_selector("#editor:not([hidden])")
+    page.keyboard.type("dolce")
+    open_again(page, first)
+    check("and so does a text box", page.is_hidden("#editor"))
+    for box in ("#chordInput", "#lyricInput"):  # Whatever box is still open, finished as a person would.
+        if page.is_visible(box):
+            page.click(box)
+            page.keyboard.press("Enter")
+    settle(page)
+    check("neither wrote into the score opened after it", all(not any(saved_score(base, score_id).iter("lyric")) and not any(saved_score(base, score_id).iter("words")) for score_id in (first, second)))
+
+
 def head_heights(page) -> list[float]:
     """The height of each notehead on the page, top to bottom being smaller to larger."""
     return page.evaluate("""() => [...document.querySelectorAll("#pages g.note")].map(note => note.querySelector(".notehead").getBoundingClientRect().top)""")
@@ -6096,6 +6128,7 @@ def main() -> None:
             test_transposing(page, base, created)
             test_instruments_and_layout(page, base, arguments.shots, created)
             test_concert_pitch(page, base, arguments.shots, created)
+            test_boxes_go_with_their_score(page, base, created)
             test_continuous_view(page, base, arguments.shots, created)
             test_one_line_keeps_its_start_in_sight(page, base, arguments.shots, created)
             test_page_settings(page, base, arguments.shots, created)
