@@ -752,7 +752,7 @@ function toggleLoop() {
 // The settings popup can set either end of the loop at the selected note, as MuseScore's can.
 function setLoopEnd(side) {
   const id = range ? (side === "first" ? range.first : range.last) : actionTarget();
-  if (!id) { message("Select a note or rest for the loop to start or end at."); return; }
+  if (!id) return;
   playState.loop = { first: playState.loop?.first ?? id, last: playState.loop?.last ?? id, [side]: id };
   playState.looping = true;
   drawPracticeState();

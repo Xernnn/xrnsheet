@@ -376,7 +376,7 @@ function appendBar() {
 }
 
 function askForTempo() {
-  return askForText("Tempo, e.g. Allegro 132", { action: "tempo" });
+  return askForText("Allegro 132", { action: "tempo" });
 }
 
 function canPaste() {

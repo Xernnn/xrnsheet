@@ -989,7 +989,7 @@ function openEditor(rect, index, text, noteId = null) {
   $("editorError").hidden = true;
   $("chordDelete").hidden = index === null;
   $("chordInput").hidden = $("chordSave").hidden = false;
-  $("chordInput").placeholder = "e.g. Bbmaj7";
+  $("chordInput").placeholder = "Bbmaj7";
   const width = $("editor").offsetWidth;
   const height = $("editor").offsetHeight;
   $("editor").style.left = `${Math.max(8, Math.min(rect.left + scrollX, innerWidth - width - 8))}px`;
