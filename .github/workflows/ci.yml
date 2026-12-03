@@ -28,11 +28,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends librsvg2-bin
 
-      # Everything in requirements.txt but the recognition stack: torch (gigabytes with CUDA from
-      # PyPI), and homr and rapidocr, which only pipeline.recognize imports, inside its functions.
+      # Everything in requirements.txt but homr and rapidocr, which only pipeline.recognize imports,
+      # inside its functions. PyTorch isn't in it: only training needs it (requirements-train.txt).
       - name: Install dependencies
         run: |
-          grep -vE '^(torch|homr|rapidocr)\b' requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          grep -vE '^(homr|rapidocr)\b' requirements.txt > "$RUNNER_TEMP/requirements.txt"
           pip install -r "$RUNNER_TEMP/requirements.txt"
 
       # The readers are files of a release, not of git. The app reads only their .onnx, and so does
@@ -40,17 +40,10 @@ jobs:
       - name: Fetch the readers
         run: python tools/fetch_models.py --onnx
 
-      # Left out: the tests that import torch, directly or through pipeline.recognize.
-      # test_chord_images also needs the fonts `python -m chords.fonts` downloads. Two tests in
-      # test_server borrow test_corrections' sheets, and skip themselves without torch.
+      # The tests that need torch skip themselves. Left out: test_chord_images, which needs the fonts
+      # `python -m chords.fonts` downloads.
       - name: Tests
-        run: >-
-          python -m pytest tests
-          --ignore=tests/test_chord_images.py
-          --ignore=tests/test_corrections.py
-          --ignore=tests/test_exported.py
-          --ignore=tests/test_notes.py
-          --ignore=tests/test_repair.py
+        run: python -m pytest tests --ignore=tests/test_chord_images.py
 
   # The editor's browser checks, tests/e2e_editor.py, against a server started as the README says.
   # The suite starts stand-in servers with .venv/bin/python, so the packages go in a .venv here.
