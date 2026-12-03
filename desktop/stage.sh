@@ -8,7 +8,7 @@ REPO="$(cd .. && pwd)"
 STAGE=build/xrnsheet
 PARTS=(app chords notes pipeline)
 
-# The Python environment with xrnsheet's packages (about 1.8 GB, with PyTorch's CPU build), used
+# The Python environment with xrnsheet's packages (about 0.8 GB), used
 # where it is rather than copied into the app. The checkout's .venv by default; a worktree's .venv
 # may be a link to it.
 if [[ -n "${XRNSHEET_PYTHON:-}" ]]; then

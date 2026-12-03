@@ -8,16 +8,19 @@ images into a new empty folder, and use -I for anything reading them:
     curl -o page.jpg https://arxiv.org/html/2509.05329v1/figs/Prelude_to_a_Kiss_paper.JPG
     curl -o strip.png https://arxiv.org/html/2509.05329v1/pred_comparison_2.png
 
-    .venv/bin/python -I bench/real_page.py FOLDER                    # read the hand-cut boxes
-    .venv/bin/python -I bench/real_page.py FOLDER --pipeline         # boxes found by the app, needs homr
-    .venv/bin/python -I bench/real_page.py FOLDER --folds 10 20 42   # 5-fold retraining, on the GPU
+    .venv-train/bin/python -I bench/real_page.py FOLDER                    # read the hand-cut boxes
+    .venv-train/bin/python -I bench/real_page.py FOLDER --pipeline         # boxes found by the app, needs homr
+    .venv-train/bin/python -I bench/real_page.py FOLDER --folds 10 20 42   # 5-fold retraining, on the GPU
 
-The page shaped earlier fixes, so it's a development page. Its scores can't be quoted as a clean
-accuracy. Folds never train on the chord being tested, and no fold model is saved.
+It reads with the trained model in PyTorch, and retrains it, so it runs where PyTorch is installed,
+and says so and stops anywhere else. The page shaped earlier fixes, so it's a development page. Its
+scores can't be quoted as a clean accuracy. Folds never train on the chord being tested, and no fold
+model is saved.
 """
 
 import argparse
 import csv
+import importlib.util
 import json
 import random
 import sys
@@ -27,7 +30,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
+
+if importlib.util.find_spec("torch") is None:
+    print("Skipped: bench/real_page.py needs PyTorch, which is only for training. Run it with .venv-train/bin/python.", file=sys.stderr)
+    sys.exit(0)
+
+import torch  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

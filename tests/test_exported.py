@@ -10,16 +10,21 @@ import shutil
 import numpy as np
 import pytest
 import verovio
+from helpers import TORCH, needs_torch
 
 from chords.fonts import ROOT, split_fonts
-from chords.model import load_reader as load_chord_reader, read_images as read_images_in_pytorch
 from chords.reading import load_network, read_images
 from chords.render import make_sample
 from notes import render
-from notes.model import load_reader as load_note_reader, read_strips as read_strips_in_pytorch
 from notes.reading import read_strips
 from notes.staves import crop_staff, find_staves
 from pipeline.engrave import RESOURCE_PATH
+
+if TORCH:
+    from chords.model import load_reader as load_chord_reader, read_images as read_images_in_pytorch
+    from notes.model import load_reader as load_note_reader, read_strips as read_strips_in_pytorch
+
+pytestmark = needs_torch  # Each reads with the trained reader in PyTorch, to compare.
 
 MODELS = ROOT / "models"
 # What onnxruntime and PyTorch differ by on the same network is about 2e-6. A model retrained, even

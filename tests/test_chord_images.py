@@ -1,12 +1,17 @@
 import random
 
 import numpy as np
-import torch
+from helpers import TORCH, needs_torch
 
 from chords.fonts import FONTS, split_fonts
-from chords.model import BLANK, CHARACTER_INDEX, ChordReader, decode, to_batch
+from chords.reading import BLANK, CHARACTER_INDEX
 from chords.render import HEIGHT, make_sample, sample_label, sample_word
 from chords.vocab import parse_chord
+
+if TORCH:
+    import torch
+
+    from chords.model import ChordReader, decode, to_batch
 
 
 def test_test_fonts_are_never_trained_on():
@@ -49,6 +54,7 @@ def test_samples_have_model_height_and_are_repeatable():
     assert first[0].shape[0] == HEIGHT and first[1] == second[1] and np.array_equal(first[0], second[0])
 
 
+@needs_torch
 def test_model_output_shape_follows_image_width():
     pixels, widths = to_batch([np.full((HEIGHT, 120), 255, np.uint8), np.full((HEIGHT, 80), 255, np.uint8)])
     model = ChordReader().eval()
@@ -64,6 +70,7 @@ def probabilities(indices, characters):
     return table
 
 
+@needs_torch
 def test_decoding_merges_repeats_and_drops_blanks():
     size = max(CHARACTER_INDEX.values()) + 1
     a, seven = CHARACTER_INDEX["A"], CHARACTER_INDEX["7"]
@@ -71,6 +78,7 @@ def test_decoding_merges_repeats_and_drops_blanks():
     assert decode(table, torch.tensor([5]))[0][0] == "A7"
 
 
+@needs_torch
 def test_a_blank_keeps_a_real_double_character():
     size = max(CHARACTER_INDEX.values()) + 1
     c, one = CHARACTER_INDEX["C"], CHARACTER_INDEX["1"]
