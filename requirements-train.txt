@@ -1,0 +1,6 @@
+# Training and exporting the readers, and the tests of those, in a second environment, .venv-train
+# (README, Train on a GPU). The app's .venv leaves PyTorch out: reading a sheet runs the readers'
+# ONNX exports in onnxruntime. From PyPI, PyTorch comes as its default build, with the GPU libraries.
+-r requirements.txt
+torch
+onnx  # Exports a trained reader for the app.
