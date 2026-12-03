@@ -1,7 +1,6 @@
 # The exact versions of everything requirements.txt brings in, as installed in a .venv the app is known
-# to work with: `.venv/bin/pip freeze` on Python 3.14, the version in .python-version. Left out are
-# PyTorch and what only it needs (filelock, fsspec, jinja2, markupsafe, mpmath, networkx, setuptools,
-# sympy): reading a sheet doesn't import it, and its CPU build comes from its own index (README, Setup).
+# to work with: `.venv/bin/pip freeze` on Python 3.14, the version in .python-version. PyTorch isn't
+# among them: only training needs it, and requirements-train.txt adds it for .venv-train.
 # After a change to requirements.txt, install it into a fresh .venv, check the app and the tests, and
 # make this again from `pip freeze` the same way.
 annotated-doc==0.0.5
