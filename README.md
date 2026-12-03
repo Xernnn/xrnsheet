@@ -16,19 +16,19 @@ It works well on clean, computer-rendered sheets. It's weak on real handwriting,
 
 ## Setup
 
-Requires Python 3.11+ and `rsvg-convert`. The app's `.venv` is made on Python 3.14, the version in `.python-version`, with the exact versions in `requirements.lock`:
+Requires Python 3.11+ and `rsvg-convert`. The app's `.venv` is made on Python 3.14, the version in `.python-version`, with the exact versions in `requirements.lock`. A `.venv` runs on the Python it was made with, so make it on mise's 3.14 rather than the system's, which moves to a newer version without asking and takes `.venv` and the desktop app with it:
 
 ```sh
-python3.14 -m venv .venv
-.venv/bin/pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu   # PyTorch without the GPU parts
+mise install python@3.14
+mise exec python@3.14 -- python -m venv --clear .venv   # --clear empties an old .venv first
 .venv/bin/pip install -r requirements.lock
 .venv/bin/python -m chords.fonts          # download the fonts
 python3 tools/fetch_models.py             # download the trained readers into models/
 ```
 
-`requirements.txt` names what xrnsheet uses; `requirements.lock` is `pip freeze` of a `.venv` it's known to work with, less PyTorch. A `.venv` runs on the Python it was made with, so when the system's Python moves to a newer version, `.venv` and the desktop app stop working. Make it again on 3.14 from mise: `mise install python@3.14`, then `mise exec python@3.14 -- python -m venv .venv` in place of the first line.
+Without mise, `python3.14 -m venv --clear .venv` does the same on the system's 3.14. mise keeps the venv on its `3.14` link, so a patch release of 3.14 doesn't break it; no mise config names it, though, so `mise prune` would remove it. Make `.venv` again the same way after a `mise prune`, a move to another minor version, or a change to `requirements.lock`, with the desktop app closed. It takes under 1 GB.
 
-The app reads every page on the CPU, with its two models exported to ONNX and run in onnxruntime, so reading a page doesn't load PyTorch. `.venv` still takes PyTorch's CPU build, under 2 GB in all, for the tests, for `bench/real_page.py`, and to read with a model that hasn't been exported. The default build carries 5 GB of GPU libraries that only [training](#train-on-a-gpu) uses.
+`requirements.txt` names what xrnsheet uses; `requirements.lock` is `pip freeze` of a `.venv` it's known to work with. PyTorch isn't in either: the app reads every page on the CPU, with its two models exported to ONNX and run in onnxruntime, so reading a page doesn't load it. Only [training](#train-on-a-gpu), reading with a reader that hasn't been exported yet, `bench/real_page.py` and the tests of those need it, and `requirements-train.txt` adds it for them.
 
 The trained models go in `models/`: the `.pt` that training writes, and the `.onnx` exported from it that the app reads. They're files of a [release](https://github.com/Xernnn/xrnsheet/releases/tag/models-2026-11-17), not of git; `models/models.json` names them with their SHA-256, `tools/fetch_models.py` checks each, and `--onnx` fetches only what the app needs. To make your own, see [Train the chord reader](#train-the-chord-reader) and [Train the note reader](#train-the-note-reader).
 
@@ -298,7 +298,9 @@ To recognize a sheet without the app:
 .venv/bin/python -m pytest                  # everything; -k <name> for one test
 ```
 
-GitHub Actions runs them on every push to `main` and every pull request, on Python 3.11, without PyTorch, homr and RapidOCR, so it leaves out the five test files that need them: `test_chord_images`, `test_corrections`, `test_exported`, `test_notes` and `test_repair`, and two tests in `test_server` and two in `test_homr_models` skip themselves. `tests/test_exported.py` reads the same images with each reader's `.pt` and its `.onnx`, so it fails when a reader has been retrained and not exported again.
+The tests that need PyTorch, those of the models, their training and their export, skip in `.venv`, which has none; `.venv-train/bin/python -m pytest` runs them too. `tests/test_exported.py` is among them: it reads the same images with each reader's `.pt` and its `.onnx`, so it fails when a reader has been retrained and not exported again.
+
+GitHub Actions runs them on every push to `main` and every pull request, on Python 3.11, without PyTorch, homr and RapidOCR. It leaves out `test_chord_images`, which needs the fonts; the tests that need PyTorch skip themselves, as do two in `test_homr_models`.
 
 The editor's browser checks, `tests/e2e_editor.py`, aren't run by pytest: they need a running server and a Python with Playwright, which `.venv` doesn't have, so they run on a Python of their own (a venv with only `playwright` in it is enough). With `XRNSHEET_BROWSER` set to a Chromium already installed:
 
@@ -316,13 +318,11 @@ The desktop app's checks run in `desktop/`: `npm test` for how it finds its Pyth
 Training runs on the GPU when there is one, and that needs PyTorch's default build with its GPU libraries. Keep it in a second environment, `.venv-train`, so the app's stays small:
 
 ```sh
-python3 -m venv .venv-train
-.venv-train/bin/pip install torch          # the default build, with CUDA (about 6 GB in all)
-.venv-train/bin/pip install -r requirements.txt
-.venv-train/bin/pip install onnx           # to export a trained model for the app
+mise exec python@3.14 -- python -m venv .venv-train
+.venv-train/bin/pip install -r requirements-train.txt   # with PyTorch's default build, CUDA and all: about 6 GB
 ```
 
-The commands below that train or export use `.venv-train`; the rest work in either. Without a GPU, training falls back to the CPU and takes many times longer. `.venv-train` can be deleted between training runs and made again.
+The commands below that train or export use `.venv-train`, as does `bench/real_page.py`; the rest work in either. Without a GPU, training falls back to the CPU and takes many times longer. `.venv-train` can be deleted between training runs and made again.
 
 ## Train the chord reader
 
@@ -371,7 +371,7 @@ About one sheet in five is held out, chosen by a hash. A candidate replaces the 
 .venv/bin/python bench/make_figures.py     # redraw the report's charts
 ```
 
-Add `--only chart --engine xrnsheet` to run part of it, or `--cached` to re-score existing outputs without running any engine. `bench/repair_report.py` shows what the bar repairs change, and `bench/real_page.py` scores the real handwritten page, which its opening comment explains how to fetch. Finished runs are cached in `results/`, so delete `results/xrnsheet` after changing the pipeline or the model. The `own_notes` engine runs the same pipeline with no homr, and isn't part of the default run.
+Add `--only chart --engine xrnsheet` to run part of it, or `--cached` to re-score existing outputs without running any engine. `bench/repair_report.py` shows what the bar repairs change, and `bench/real_page.py` scores the real handwritten page in `.venv-train`; its opening comment explains how to fetch it. Finished runs are cached in `results/`, so delete `results/xrnsheet` after changing the pipeline or the model. The `own_notes` engine runs the same pipeline with no homr, and isn't part of the default run.
 
 To compare another app, export its result for each image as `data/external/soundslice/<image name>.musicxml`, then add `--engine soundslice`.
 
