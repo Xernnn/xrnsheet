@@ -5924,6 +5924,50 @@ def test_deleting_a_score(page, base: str, created: list[str]) -> None:
     check("and Undo brings it back open", there() and page.is_visible("#pages svg") and page.inner_text("#scoreName") == "Delete me")
 
 
+def test_recently_deleted(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """A deleted score came back only by the toast's Undo, which goes after 10 seconds, though the server kept it a week."""
+    doomed = post_json(base, "/api/scores/blank", {"measures": 2, "title": "Bring Me Back"})["id"]
+    created.append(doomed)
+    page.goto(base)
+    tile = page.locator(f'#historyList a[data-score="{doomed}"]')
+    tile.wait_for()
+    if page.get_attribute("#deletedToggle", "aria-expanded") == "true":
+        page.click("#deletedToggle")
+    tile.click(button="right")
+    page.locator(".menu button", has_text="Delete").click()
+    page.wait_for_selector(f'#historyList a[data-score="{doomed}"]', state="detached")
+    page.click("#toastClose")  # As when the Undo has gone.
+    row = page.locator(f'#deletedList li[data-deleted="{doomed}"]')
+    row.wait_for(state="attached")
+    count = page.inner_text("#deletedCount")
+    check("the library ends with what was deleted, folded away, with how many", page.is_visible("#deletedToggle") and row.is_hidden() and count.isdigit() and int(count) >= 1, count)
+    page.click("#deletedToggle")
+    check("which opens to the score, with the days it has left", row.is_visible() and row.locator(".name").inner_text() == "Bring Me Back" and row.locator(".left").inner_text() == "7d", row.inner_text())
+    if shots:
+        page.screenshot(path=str(shots / "deleted.png"), full_page=True)
+    page.fill("#homeSearch", "bring me back")
+    page.wait_for_timeout(100)
+    check("the library's search finds it there too", row.is_visible())
+    page.fill("#homeSearch", "nothing is called this")
+    page.wait_for_timeout(100)
+    check("and leaves the list out when it finds nothing there", page.is_hidden("#deleted"))
+    page.fill("#homeSearch", "")
+    page.reload()
+    row.wait_for(state="attached")
+    check("the list stays open as it was left", page.get_attribute("#deletedToggle", "aria-expanded") == "true" and row.is_visible())
+    page.click("#deletedToggle")
+    check("a click folds it away again", page.get_attribute("#deletedToggle", "aria-expanded") == "false" and page.is_hidden("#deletedList"))
+    page.click("#deletedToggle")
+    row.locator("button", has_text="Restore").click()
+    tile.wait_for()
+    check("Restore puts it back in the library, and takes it off the list", doomed in listed(base) and row.count() == 0)
+    check("and says so, with Open", page.inner_text("#toastText") == "“Bring Me Back” restored." and page.inner_text("#toastAction") == "Open", page.inner_text("#toastText"))
+    page.click("#toastAction")
+    page.wait_for_function("id => scoreId === id && score !== null", arg=doomed)
+    check("which opens it", page.inner_text("#scoreName") == "Bring Me Back")
+    page.evaluate("() => { keepSetting('deletedOpen', 'no'); $('deletedToggle').setAttribute('aria-expanded', 'false'); }")  # As the other checks found it.
+
+
 def head_point(page, element_id: str) -> tuple[float, float]:
     """The middle of a note's head, where a mouse aims."""
     box = page.evaluate("""id => {
@@ -6206,6 +6250,7 @@ def main() -> None:
             test_a_score_that_is_gone_says_so(context, base)
             test_library_search_by_composer(page, base, created)
             test_deleting_a_score(page, base, created)
+            test_recently_deleted(page, base, arguments.shots, created)
             test_another_score_opened_while_writing(page, base, created)
             test_a_score_opens_at_its_start(page, base, created)
             test_inspector(page, base, arguments.shots, created)

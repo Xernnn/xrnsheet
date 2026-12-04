@@ -1364,6 +1364,32 @@ def test_a_deleted_score_leaves_the_library_and_comes_back_if_undone(client, rea
     assert client.post(f"{url}/restore").status_code == 404  # Nothing left to bring back.
 
 
+def test_the_deleted_scores_of_the_last_week_are_listed_to_bring_back(client, ready_score, monkeypatch):
+    """The toast's Undo went after 10 seconds, and then a deleted score couldn't be had back, though it was kept a week."""
+    assert client.get("/api/trash").json() == []
+    client.post(f"/api/scores/{ready_score}/title", json={"title": "Maple Leaf Rag", "composer": "Scott Joplin"})
+    client.delete(f"/api/scores/{ready_score}")
+    monkeypatch.setattr(server, "recognize_job", lambda folder, upload: server.write_status(folder, "failed", server.NO_STAVES))
+    failed = upload_photo(client, "blurry.jpg")
+    assert until(lambda: not server.line)
+    client.delete(f"/api/scores/{failed}")
+    old = blank(client)
+    client.delete(f"/api/scores/{old}")
+    week = time.time() - server.TRASH_SECONDS - 60
+    os.utime(server.JOB_DIR / server.TRASH / old, (week, week))  # Kept past its week, as when it isn't emptied yet.
+    day = time.time() - 24 * 60 * 60
+    os.utime(server.JOB_DIR / server.TRASH / ready_score, (day, day))
+    listed = client.get("/api/trash").json()
+    assert [item["id"] for item in listed] == [failed, ready_score]  # Newest first, and only from the last week.
+    sheet, score = listed
+    assert (sheet["status"], sheet["name"]) == ("failed", "blurry.jpg")
+    assert (score["status"], score["title"], score["composer"]) == ("ready", "Maple Leaf Rag", "Scott Joplin")
+    assert score["until"] - score["deleted"] == server.TRASH_SECONDS and abs(score["deleted"] - day) < 1
+    assert client.post(f"/api/scores/{ready_score}/restore").json() == {"id": ready_score}
+    assert [item["id"] for item in client.get("/api/trash").json()] == [failed]
+    assert [sheet["id"] for sheet in client.get("/api/scores").json()] == [ready_score]
+
+
 def test_the_trash_is_emptied_a_week_after_a_delete(client, ready_score):
     client.delete(f"/api/scores/{ready_score}")
     kept = server.JOB_DIR / server.TRASH / ready_score

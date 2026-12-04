@@ -1198,6 +1198,29 @@ def remove_sheet(score_id: str) -> dict:
     return {"removed": score_id, "undo": True}
 
 
+@app.get("/api/trash")
+def list_trash() -> list[dict]:
+    """List the scores and sheets deleted in the last week, newest first, to bring one back.
+
+    The toast's Undo goes after a few seconds, and a score deleted by mistake was kept a week with
+    no way to it. Each says when it was deleted and when it goes for good. One older than a week
+    that hasn't been emptied yet isn't listed, as it may go at any moment.
+    """
+    trash = JOB_DIR / TRASH
+    found = []
+    for folder in trash.glob("*") if trash.is_dir() else []:
+        try:
+            deleted = folder.stat().st_mtime
+            if time.time() - deleted > TRASH_SECONDS or not (folder / "status.json").exists():
+                continue
+            status = read_status(folder)["status"]
+            item = {"id": folder.name, "status": status, "deleted": deleted, "until": deleted + TRASH_SECONDS} | source_of(folder)
+            found.append(item | listed_title(folder) if status == "ready" else item)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, ET.ParseError) as error:
+            print(f"left an unreadable sheet out of the trash's list, {folder.name}: {error!r}", file=sys.stderr)
+    return sorted(found, key=lambda item: item["deleted"], reverse=True)
+
+
 @app.post("/api/scores/{score_id}/restore")
 def restore_sheet(score_id: str) -> dict:
     """Bring a deleted score back from the trash, as it was."""
