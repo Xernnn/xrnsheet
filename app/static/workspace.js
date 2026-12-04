@@ -373,6 +373,44 @@ function allCommands() {
   return [...modes, ...flatten(menuList(), [], []), ...inspectorItems, ...parts, ...noteCommands(), ...cellCommands(), ...techniqueCommands(), ...practiceCommands(), ...scores];
 }
 
+// A bar's number typed in the palette, as "bar 32", "m32" or "32", goes to that bar and selects it,
+// for when practice says "bar 32 again". Ctrl+G opens the palette with "bar " typed. Bars go by the
+// numbers the page shows, so after a pickup bar 1 is the second.
+const BAR_PROMPT = "bar ";
+const BAR_TYPED = /^(?:go to )?(?:bar|measure|m)\.?\s*(\d+)$|^(\d+)$/;
+
+function barIndex(number) {
+  const measures = score?.timeline?.measures ?? [];
+  return measures.findIndex((measure, index) => (measure.number ?? String(index + 1)) === String(number));
+}
+
+function barCommand(typed) {
+  const found = score && typed.match(BAR_TYPED);
+  if (!found) return null;
+  const number = Number(found[1] ?? found[2]);
+  const index = barIndex(number);
+  return { label: `Go to bar ${number}`, where: "Edit", keys: "Ctrl+G", enabled: index >= 0, run: () => goToBar(index) };
+}
+
+// The bar is selected on the instrument being worked with, or while writing the cursor goes to its
+// start, and the page turns to it.
+function goToBar(index) {
+  return enqueue(async () => {
+    const measure = document.querySelectorAll("#pages g.measure")[index];
+    if (!measure) return;
+    const staves = [...measure.children].filter(child => child.classList.contains("staff"));
+    const staff = staves[firstStaffOf(activePart())] ?? staves[0];
+    if (!staff) return;
+    if (editor.on) {
+      const first = [...staff.querySelectorAll(EVENTS)].find(element => stepOf(element) === element);
+      if (first) { editor.last = null; moveCursor(first.id); }
+    } else {
+      await selectMeasure(staff, false);
+    }
+    followNote(staff);
+  });
+}
+
 // Every word typed must start a word of the command, or be inside it; a command whose name starts
 // with what's typed comes first.
 function commandScore(command, words, typed) {
@@ -395,7 +433,8 @@ function drawCommands() {
   const words = typed.split(/\s+/).filter(Boolean);
   const scored = commands.list.map(command => ({ command, rank: words.length ? commandScore(command, words, typed) : command.enabled ? 1 : 0 })).filter(item => item.rank >= 0);
   if (words.length) scored.sort((a, b) => b.rank - a.rank);
-  commands.shown = scored.slice(0, MOST_COMMANDS).map(item => item.command);
+  const bar = barCommand(typed);
+  commands.shown = [...(bar ? [bar] : []), ...scored.map(item => item.command)].slice(0, MOST_COMMANDS);
   commands.chosen = Math.min(commands.chosen, Math.max(0, commands.shown.length - 1));
   const rows = commands.shown.map((command, index) => {
     const row = document.createElement("li");

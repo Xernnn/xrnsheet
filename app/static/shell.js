@@ -72,6 +72,7 @@ const SHORTCUTS = [
   ["Shift+←  →, Shift+click", "Select a stretch of notes. Shift with the keys above stretches it further"],
   ["Click an empty part of a measure", "Select the whole measure"],
   ["Ctrl+A", "Select everything on the staff"],
+  ["Ctrl+G", "Go to a bar by its number, and select it"],
   ["Ctrl+C  X  V", "Copy, cut, paste"],
   ["R", "Repeat this note or stretch"],
   ["Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"],
@@ -295,6 +296,7 @@ function menuList() {
       { label: "Paste", keys: "Ctrl+V", enabled: open && canPaste(), run: pasteHere },
       null,
       { label: "Select all", keys: "Ctrl+A", enabled: open, run: selectEverything },
+      { label: "Go to bar…", keys: "Ctrl+G", enabled: open, run: () => openCommands(BAR_PROMPT) },
       { label: "Delete", keys: "Del", enabled: target, run: () => noteAction("delete") },
       { label: "Delete selected measures", enabled: target, run: deleteBars },
     ] },
@@ -877,9 +879,10 @@ function setUpShell() {
     enqueue(() => send("parts", { action: "add", names }));
   });
   // A dialog opened from a menu has nothing to hand the focus back to, since the menu has gone. Its
-  // field would keep it after closing and swallow every key meant for the score.
+  // field would keep it after closing and swallow every key meant for the score. One opened again
+  // before its close event arrives, as the palette is by Go to bar… in it, keeps its focus.
   document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("close", () => {
-    if (dialog.contains(document.activeElement)) document.activeElement.blur();
+    if (!dialog.open && dialog.contains(document.activeElement)) document.activeElement.blur();
   }));
   $("markEdit").addEventListener("click", openSelectedMark);
   $("markDelete").addEventListener("click", removeMark);
