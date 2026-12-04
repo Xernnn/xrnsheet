@@ -55,6 +55,10 @@
     <div id="homeScroll"><div id="historyList" role="list"></div>
       <p id="libraryNone" role="status" hidden></p>
       <div id="libraryEmpty" hidden><h3>No scores</h3></div>
+      <section id="deleted" aria-label="Deleted" hidden>
+        <button id="deletedToggle" type="button" class="flat" aria-expanded="false" aria-controls="deletedList"><span data-icon="trash"></span><span class="label">Deleted</span><span id="deletedCount" class="count"></span><span data-icon="down"></span></button>
+        <ul id="deletedList" aria-label="Deleted scores" hidden></ul>
+      </section>
     </div>
   </aside>
 
