@@ -1565,7 +1565,7 @@ const BOW_KEYS = { "[": "downbow", "]": "upbow" };
 
 // With Ctrl, outside Write, only the keys that change nothing in the score: zoom, copy, select, move
 // about, and undo and redo, which the top bar offers everywhere.
-const LOOKING_KEYS = new Set(["=", "+", "-", "0", "c", "a", "z", "y", "arrowleft", "arrowright", "home", "end"]);
+const LOOKING_KEYS = new Set(["=", "+", "-", "0", "c", "a", "z", "y", "g", "arrowleft", "arrowright", "home", "end"]);
 
 function handleControlKey(event) {
   const key = event.key.toLowerCase();
@@ -1589,6 +1589,7 @@ function handleControlKey(event) {
     x: cutSelection,
     v: pasteHere,
     a: selectEverything,
+    g: () => openCommands(BAR_PROMPT),
     l: startLyrics,
     f: askForFingers,
     3: () => toggleTuplet(3),

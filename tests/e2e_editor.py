@@ -3872,6 +3872,66 @@ def test_a_rest_in_the_instrument_box(page, base: str, created: list[str]) -> No
     page.keyboard.press("Escape")
 
 
+def bar_selected(page) -> int:
+    """Which bar is selected, or has the cursor while writing, counted from 0."""
+    return page.evaluate("() => measureIndexOf(document.getElementById(editor.on ? plainId(editor.cursor) : range?.first ?? selected))")
+
+
+def test_go_to_bar(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """There was no way to a bar by its number, for when practice says "bar 32 again", but to scroll and look."""
+    open_blank(page, base, created, bars=12)
+    page.select_option("#pickupChoice", "4")  # Bars are then numbered from 0, as the page numbers them.
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Control+g")
+    check("Ctrl+G opens the command palette with bar typed", page.is_visible("#commandDialog") and page.input_value("#commandInput") == "bar ", page.input_value("#commandInput"))
+    page.keyboard.type("9")
+    first = page.locator("#commandList li").first
+    check("a number typed after it offers to go to that bar", first.locator(".what").inner_text() == "Go to bar 9" and first.get_attribute("aria-disabled") == "false", first.inner_text())
+    if shots:
+        page.screenshot(path=str(shots / "go_to_bar.png"))
+    page.keyboard.press("Enter")
+    settle(page)
+    check("Enter selects that bar, as the page numbers it after a pickup", page.is_hidden("#commandDialog") and bar_selected(page) == 9 and page.inner_text("#propMeasureName") == "Measure 9", (bar_selected(page), page.inner_text("#propMeasureName")))
+    box = page.evaluate("() => { const box = document.querySelectorAll('#pages g.measure')[9].getBoundingClientRect(), room = $('desk').getBoundingClientRect(); return box.top >= room.top && box.bottom <= room.bottom; }")
+    check("and it's in sight", box)
+    command(page, "bar 0")
+    settle(page)
+    check("bar 0 is the pickup", bar_selected(page) == 0)
+    page.keyboard.press("Control+Shift+P")
+    page.fill("#commandInput", "bar 40")
+    first = page.locator("#commandList li").first
+    check("a bar the score doesn't have can't be gone to", first.locator(".what").inner_text() == "Go to bar 40" and first.get_attribute("aria-disabled") == "true", first.inner_text())
+    page.keyboard.press("Enter")
+    check("so Enter leaves the palette open", page.is_visible("#commandDialog"))
+    page.fill("#commandInput", "m4")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("m4 goes to bar 4 too", bar_selected(page) == 4)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Alt+r")
+    settle(page)
+    page.keyboard.press("Control+g")
+    page.keyboard.type("11")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("in Read, Ctrl+G goes there too", page.evaluate("() => currentMode()") == "read" and bar_selected(page) == 11)
+    page.keyboard.press("Alt+w")
+    settle(page)
+    page.keyboard.press("n")
+    settle(page)
+    command(page, "go to bar")
+    check("Edit ▸ Go to bar… opens it with bar typed", page.is_visible("#commandDialog") and page.input_value("#commandInput") == "bar ", page.input_value("#commandInput"))
+    page.keyboard.type("3")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("and while writing it moves the cursor to that bar's start", page.evaluate("() => editor.on") and bar_selected(page) == 3, (page.evaluate("() => [editor.on, editor.cursor]"), bar_selected(page)))
+    page.keyboard.press("Escape")
+    settle(page)
+
+
 def test_command_palette(page, base: str, created: list[str]) -> None:
     score_id = written_melody(page, base, created, tune="cdef")
     page.keyboard.press("Escape")
@@ -6256,6 +6316,7 @@ def main() -> None:
             test_inspector(page, base, arguments.shots, created)
             test_a_rest_in_the_instrument_box(page, base, created)
             test_command_palette(page, base, created)
+            test_go_to_bar(page, base, arguments.shots, created)
             test_dynamics_found_by_name(page, base, created)
             test_fretboard(page, base, arguments.shots, created)
             test_fingerboard_and_switcher(page, base, arguments.shots, created)
