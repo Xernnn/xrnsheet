@@ -3932,6 +3932,78 @@ def test_go_to_bar(page, base: str, shots: Path | None, created: list[str]) -> N
     settle(page)
 
 
+def change_to(page, card: str | None = None, name: str | None = None) -> None:
+    """Change the instrument being worked with through the inspector's Change, to a card's or a name."""
+    score_pane(page)
+    page.click("#partChange")
+    if card:
+        page.click(f'#changeQuick [data-quick="{card}"]')
+    if name is not None:
+        page.fill("#changeName", name)
+    page.click("#changeOk")
+    settle(page)
+
+
+def test_change_instrument(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """A read sheet's "Instrument 1" stayed on a keyboard's sound for good: no part could be swapped for another instrument, or named."""
+    score_id = open_blank(page, base, created, bars=4)
+    page.keyboard.press("5")
+    page.keyboard.type("cdef", delay=0)
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    written = pitched(read_notes(base, score_id))
+    score_pane(page)
+    page.click("#partChange")
+    check("Change opens on the part, with its name", page.is_visible("#changeDialog") and page.input_value("#changeName") == "Music" and page.inner_text("#changeTitle") == "Change Music", page.inner_text("#changeTitle"))
+    check("a plain staff is none of the instruments, and there's nothing to change yet", page.locator('#changeQuick [aria-pressed="true"]').count() == 0 and page.is_disabled("#changeOk"))
+    page.click('#changeQuick [data-quick="violin"]')
+    check("a card chosen is pressed, and the name follows it", page.get_attribute('#changeQuick [data-quick="violin"]', "aria-pressed") == "true" and page.input_value("#changeName") == "Violin" and page.is_enabled("#changeOk"))
+    if shots:
+        page.screenshot(path=str(shots / "change_instrument.png"))
+    page.click("#changeOk")
+    settle(page)
+    check("the part is a violin, with its fingerboard", page.locator("#partList li").all_inner_texts() == ["Violin"] and page.evaluate("() => [kindOfPart(0), instrumentLabel()]") == ["violin", "Fingerboard"], page.evaluate("() => [score.parts, kindOfPart(0)]"))
+    check("and keeps its notes", pitched(read_notes(base, score_id)) == written, pitched(read_notes(base, score_id)))
+    check("which the panel below is named for", page.inner_text('#dockTabs [data-dock="instrument"]') == "Fingerboard", page.inner_text('#dockTabs [data-dock="instrument"]'))
+    change_to(page, name="Solo")
+    check("a name typed names it", page.locator("#partList li").all_inner_texts() == ["Solo"] and page.inner_text("#partName") == "Solo", page.locator("#partList li").all_inner_texts())
+    check("and a violin named so is still a violin, by its sound", page.evaluate("() => [kindOfPart(0), playerOf(0)]") == ["violin", "violinist"], page.evaluate("() => [kindOfPart(0), playerOf(0)]"))
+    page.click("#partChange")
+    check("opened again, its own card is pressed and its name kept", page.get_attribute('#changeQuick [data-quick="violin"]', "aria-pressed") == "true" and page.input_value("#changeName") == "Solo" and page.is_disabled("#changeOk"))
+    page.click('#changeQuick [data-quick="cello"]')
+    page.keyboard.press("Escape")
+    settle(page)
+    check("Escape changes nothing", page.evaluate("() => [score.parts, score.sounds]") == [["Solo"], ["strings.violin"]])
+    page.keyboard.press("Control+z")
+    settle(page)
+    check("one undo takes a change back", page.evaluate("() => score.parts") == ["Violin"])
+    change_to(page, card="piano")
+    check("a piano gets a left hand, which practice offers", page.evaluate("() => [score.partStaves, practiceChoices().map(([key]) => key)]") == [[2], ["part:0", "staff:0:1", "staff:0:2"]], page.evaluate("() => [score.partStaves, practiceChoices()]"))
+    page.evaluate("() => { practice.waitFor = 'staff:0:2'; drawPracticeChoices(); }")
+    change_to(page, card="guitar-tab")
+    check("a guitar gets its tablature, its notes down an octave with its clef", page.evaluate("() => [score.parts, score.fretted[0]?.tab, score.partStaves]") == [["Guitar"], True, [2]] and pitched(read_notes(base, score_id))[:4] == [f"{name[0]}{int(name[1:]) - 1}" for name in written], (page.evaluate("() => [score.parts, score.partStaves]"), pitched(read_notes(base, score_id))))
+    check("and practice no longer waits for a left hand it hasn't got", page.evaluate("() => practice.waitFor") == "off", page.evaluate("() => practice.waitFor"))
+    score_pane(page)
+    page.click("#partChange")
+    check("a guitar with tablature is the card with it", page.get_attribute('#changeQuick [data-quick="guitar-tab"]', "aria-pressed") == "true")
+    page.click("#changeMore")
+    page.fill("#changeChooser input", "double")
+    page.click('#changeChooser [data-instrument="double-bass"]')
+    check("every other instrument is under More", page.input_value("#changeName") == "Double Bass" and page.locator('#changeQuick [aria-pressed="true"]').count() == 0)
+    if shots:
+        page.screenshot(path=str(shots / "change_instrument_more.png"))
+    page.click("#changeOk")
+    settle(page)
+    check("which it becomes", page.evaluate("() => [score.parts, score.fretted[0], kindOfPart(0), playerOf(0)]") == [["Double Bass"], None, "violin", "double bassist"], page.evaluate("() => [score.parts, kindOfPart(0)]"))
+    command(page, "change instrument")
+    check("the palette has it too", page.is_visible("#changeDialog") and page.is_visible("#changeChooser"))
+    page.keyboard.press("Escape")
+    settle(page)
+
+
 def test_command_palette(page, base: str, created: list[str]) -> None:
     score_id = written_melody(page, base, created, tune="cdef")
     page.keyboard.press("Escape")
@@ -6317,6 +6389,7 @@ def main() -> None:
             test_a_rest_in_the_instrument_box(page, base, created)
             test_command_palette(page, base, created)
             test_go_to_bar(page, base, arguments.shots, created)
+            test_change_instrument(page, base, arguments.shots, created)
             test_dynamics_found_by_name(page, base, created)
             test_fretboard(page, base, arguments.shots, created)
             test_fingerboard_and_switcher(page, base, arguments.shots, created)
