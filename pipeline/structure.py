@@ -10,9 +10,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from fractions import Fraction
 
+from pipeline.mixer import MIDI_INSTRUMENT_ORDER
 from pipeline.rhythm import (
     Context,
     EditError,
+    Event,
     alteration_in_key,
     contexts,
     fifths_of,
@@ -912,8 +914,8 @@ def instrument_of(part_entry: ET.Element | None) -> Instrument | None:
 
 
 def instrument_list() -> list[dict]:
-    """List what a part can be written for, grouped the way the chooser shows them."""
-    return [{"id": name, "label": STAFF_NAMES.get(name, instrument.label), "family": instrument.family} for name, instrument in INSTRUMENTS.items()]
+    """List what a part can be written for, grouped the way the chooser shows them, with the sound that says which a part is."""
+    return [{"id": name, "label": STAFF_NAMES.get(name, instrument.label), "family": instrument.family, "sound": instrument.sound} for name, instrument in INSTRUMENTS.items()]
 
 
 def new_part_id(root: ET.Element) -> str:
@@ -988,8 +990,199 @@ def remove_part(root: ET.Element, index: int) -> None:
     root.remove(doomed)
 
 
+# A part's entry in the part list: what comes before its name, what says which instrument it is, and
+# what of its MIDI sound is the mixer's rather than the instrument's.
+ENTRY_LEADERS = {"identification", "part-link"}
+ENTRY_INSTRUMENT = {"part-name", "part-name-display", "part-abbreviation", "part-abbreviation-display", "score-instrument", "player", "midi-device", "midi-instrument"}
+MIDI_KEPT = {"midi-channel", "volume", "pan", "elevation"}
+MOST_PART_NAME = 100
+
+
+def entry_of(root: ET.Element, part: ET.Element) -> ET.Element:
+    return next(entry for entry in root.findall("part-list/score-part") if entry.get("id") == part.get("id"))
+
+
+def pitched_clefs(instrument: Instrument) -> tuple[str, ...]:
+    """Return the clefs of an instrument's standard staves. Tablature alone has its instrument's standard clef."""
+    found = tuple(name for name in instrument.clefs if name != TAB_CLEF)
+    if found:
+        return found
+    return next((other.clefs[:1] for other in INSTRUMENTS.values() if other.sound == instrument.sound and other.clefs[0] != TAB_CLEF), ("treble",))
+
+
+def clefs_on(part: ET.Element, staff: str) -> list[ET.Element]:
+    """Every clef of one staff of a part: the one it opens with and any change after it."""
+    return [clef for measure in part.findall("measure") for attributes in measure.findall("attributes") for clef in attributes.findall("clef") if clef.get("number", "1") == staff]
+
+
+def remove_staves(part: ET.Element, keep: int, label: str) -> None:
+    """Take away a part's staves below the first `keep`, which mustn't have notes on them."""
+    gone = {str(number) for number in range(keep + 1, int(part.findtext("measure/attributes/staves") or 1) + 1)}
+    for note in part.iter("note"):
+        if (note.findtext("staff") or "1") in gone and note.find("rest") is None and note.get("print-object") != "no":
+            raise EditError(f"Staff {note.findtext('staff')} has notes, and {label} has {'one staff' if keep == 1 else f'{keep} staves'}.")
+    for context in contexts(part):
+        timeline = read_measure(context.measure, context.divisions)
+        for key in [key for key in timeline.lines if key[0] in gone]:
+            del timeline.lines[key]
+        for mark in timeline.marks:
+            staff = mark.element.find("staff")
+            if staff is not None and staff.text in gone:
+                staff.text = "1"  # A dynamic under the left hand goes with the music that's left.
+        write_measure(context.measure, timeline, context.divisions)
+        for attributes in context.measure.findall("attributes"):
+            for found in [*attributes.findall("clef"), *attributes.findall("staff-details")]:
+                if found.get("number", "1") in gone:
+                    attributes.remove(found)
+                elif keep == 1:
+                    found.attrib.pop("number", None)
+            for found in attributes.findall("staves"):
+                attributes.remove(found)
+            if len(attributes) == 0:
+                context.measure.remove(attributes)
+    if keep > 1:
+        set_attribute(ensure_attributes(part.find("measure")), element_with_text("staves", str(keep)))
+
+
+def add_staves(part: ET.Element, clefs: tuple[str, ...], had: int) -> None:
+    """Add empty staves to a part below its own, as a piano's left hand below the music read."""
+    for measure in part.findall("measure"):
+        for attributes in measure.findall("attributes"):
+            for clef in attributes.findall("clef"):
+                clef.set("number", clef.get("number", "1"))
+    for context in contexts(part):
+        timeline = read_measure(context.measure, context.divisions)
+        length = max((line_end(line) for line in timeline.lines.values()), default=context.length) if context.is_pickup else context.length
+        for number in range(had + 1, len(clefs) + 1):
+            key = (str(number), str((number - 1) * VOICES_PER_STAFF + 1))
+            timeline.lines[key] = [Event(Fraction(0), length, [make_bar_rest(length, context.divisions, key)])]
+        write_measure(context.measure, timeline, context.divisions)
+    attributes = ensure_attributes(part.find("measure"))
+    for found in attributes.findall("staves"):
+        attributes.remove(found)
+    set_attribute(attributes, element_with_text("staves", str(len(clefs))))
+    for number in range(had + 1, len(clefs) + 1):
+        clef = ET.Element("clef", number=str(number))
+        write_clef(clef, clefs[number - 1])
+        set_attribute(attributes, clef)
+
+
+def move_octaves(part: ET.Element, staff: str, wanted: str, staves: int) -> None:
+    """Give a staff's clef the octave mark of the instrument's, its notes staying where they stand.
+
+    A guitar reads a treble clef with an 8 below it, so music read in a plain treble clef moves down an
+    octave with its clef and looks the same, as the guitarist would play the page. A clef of another
+    shape stays as it is, notes and all: a cello's part read in a treble clef keeps it.
+    """
+    found = clefs_on(part, staff)
+    if not found:  # Drawn as a treble clef, which it now says, so a staff added below can't change it.
+        clef = ET.Element("clef", {"number": staff} if staves > 1 else {})
+        write_clef(clef, "treble")
+        set_attribute(ensure_attributes(part.find("measure")), clef)
+        found = [clef]
+    sign, line, octaves = CLEF_SHAPES[wanted]
+    opening = found[0]
+    shape = (opening.findtext("sign"), opening.findtext("line") or "", int(opening.findtext("clef-octave-change") or 0))
+    if shape[:2] != (sign, line) or shape[2] == octaves:
+        return
+    shift = octaves - shape[2]
+    for clef in found:  # Each later clef on the staff too, as the notes after it move with the rest.
+        if clef.findtext("sign") in ("G", "F", "C"):
+            moved = int(clef.findtext("clef-octave-change") or 0) + shift
+            for old in clef.findall("clef-octave-change"):
+                clef.remove(old)
+            if moved:
+                clef.append(element_with_text("clef-octave-change", str(moved)))
+    for note in part.iter("note"):
+        if (note.findtext("staff") or "1") != staff:
+            continue
+        for octave in [note.find("pitch/octave"), note.find("rest/display-octave"), note.find("unpitched/display-octave")]:
+            if octave is not None and octave.text:
+                octave.text = str(int(octave.text) + shift)
+
+
+def replace_instrument(root: ET.Element, index: int, name: str) -> None:
+    """Make a part another instrument and keep its notes, as MuseScore's Replace instrument does.
+
+    A sheet read from a photo comes as "Instrument 1" on a plain keyboard's sound, with no fretboard or
+    fingerboard, no range of its own and no way to wait for a player, and adding the right instrument
+    meant copying every note across. The part takes the instrument's name, sound and transposition,
+    and its notes stay where they are on the staff, as the page was read: it sounds as that player
+    would play the page. Its key signature stays as written too. The part keeps its id, so its
+    levels in the mixer stay.
+
+    A staff the instrument has more of, a piano's left hand, is added empty. One it has fewer of goes
+    if nothing is written on it, and otherwise the change is refused, as its notes would be lost.
+    Tablature is fretted.change_instrument's to take away and give back around this.
+    """
+    parts = root.findall("part")
+    if not 0 <= index < len(parts):
+        raise EditError("There's no such instrument.")
+    if name not in INSTRUMENTS:
+        raise EditError("That isn't an instrument this app knows.")
+    instrument = INSTRUMENTS[name]
+    part = parts[index]
+    clefs = pitched_clefs(instrument)
+    staves = part_staves(root)[index]
+    if len(clefs) < staves:
+        remove_staves(part, len(clefs), instrument.label)
+        staves = len(clefs)
+    for number in range(1, staves + 1):
+        move_octaves(part, str(number), clefs[number - 1], staves)
+    if len(clefs) > staves:
+        add_staves(part, clefs, staves)
+    for measure in part.findall("measure"):
+        drop_attribute(measure, "transpose")
+    if instrument.steps or instrument.semitones or instrument.octaves:
+        transpose = ET.Element("transpose")
+        ET.SubElement(transpose, "diatonic").text = str(instrument.steps)
+        ET.SubElement(transpose, "chromatic").text = str(instrument.semitones)
+        if instrument.octaves:
+            ET.SubElement(transpose, "octave-change").text = str(instrument.octaves)
+        set_attribute(ensure_attributes(part.find("measure")), transpose)
+    for note in part.iter("note"):
+        for found in note.findall("instrument"):
+            note.remove(found)  # Named the instrument the part had.
+    entry = entry_of(root, part)
+    old_midi = entry.find("midi-instrument")
+    for child in [child for child in entry if child.tag in ENTRY_INSTRUMENT]:
+        entry.remove(child)
+    fresh = list(score_part(part.get("id"), instrument))
+    entry.insert(sum(child.tag in ENTRY_LEADERS for child in entry), fresh[0])
+    entry.extend(fresh[1:])
+    if old_midi is not None:  # Its channel, level and place between the speakers are the mixer's.
+        midi = entry.find("midi-instrument")
+        children = [*midi, *(child for child in old_midi if child.tag in MIDI_KEPT)]
+        for child in list(midi):
+            midi.remove(child)
+        midi.extend(sorted(children, key=lambda child: MIDI_INSTRUMENT_ORDER.index(child.tag)))
+
+
+def rename_part(root: ET.Element, index: int, name: str) -> None:
+    """Name a part, as it's listed, printed and its part's file is named. With no name it goes by its place."""
+    parts = root.findall("part")
+    if not 0 <= index < len(parts):
+        raise EditError("There's no such instrument.")
+    name = " ".join(name.split())
+    if len(name) > MOST_PART_NAME:
+        raise EditError(f"A name has at most {MOST_PART_NAME} letters.")
+    entry = entry_of(root, parts[index])
+    for found in entry.findall("part-name-display"):
+        entry.remove(found)  # It would show the old name in its place.
+    found = entry.find("part-name")
+    if found is None:
+        found = ET.Element("part-name")
+        entry.insert(sum(child.tag in ENTRY_LEADERS for child in entry), found)
+    found.text = name
+
+
 def part_names(root: ET.Element) -> list[str]:
     return [entry.findtext("part-name") or "" for entry in root.findall("part-list/score-part")]
+
+
+def part_sounds(root: ET.Element) -> list[str]:
+    """Return the sound MusicXML names for each part, which says which of this app's instruments it is. A read sheet's has none."""
+    return [entry_of(root, part).findtext("score-instrument/instrument-sound") or "" for part in root.findall("part")]
 
 
 def part_staves(root: ET.Element) -> list[int]:

@@ -8,6 +8,7 @@ to read notes with our own reader instead of homr.
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
@@ -268,7 +269,8 @@ class PartEdit(BaseModel):
     name: str = ""
     names: list[str] = []  # Several to add at once, as one edit.
     note: str | None = None
-    index: int | None = None  # Which instrument to remove, counted from the top.
+    index: int | None = None  # Which instrument to remove or change, counted from the top.
+    label: str | None = None  # What to call it, where it's changed.
 
 
 class Stretch(BaseModel):
@@ -1025,6 +1027,7 @@ def describe(folder: Path, status: dict, saved: str | None = None) -> dict:
         "barChecks": structure.check_measures(root),
         "marks": marks.list_marks(root),
         "parts": structure.part_names(root),
+        "sounds": structure.part_sounds(root),
         "partStaves": structure.part_staves(root),
         "barsPerLine": structure.bars_per_line(root),
         "concertPitch": concert.shown_at_concert_pitch(root),
@@ -1348,11 +1351,12 @@ def mark_checked(score_id: str, body: CheckedMark) -> dict:
     return describe(folder, read_status(folder))
 
 
-def apply_edit(score_id: str, change: Callable[[ET.Element], dict | str | None], then: Callable[[ET.Element, dict], None] | None = None) -> dict:
+def apply_edit(score_id: str, change: Callable[[ET.Element], dict | str | None], then: Callable[[ET.Element, dict], None] | None = None, as_written: bool = False) -> dict:
     """Run one edit and save it. Anything the edit returns is passed on to the page.
 
     `then` finishes the edit once the TAB staves have caught up with it, as written for the player
-    whatever is shown, and is given what the edit returned to add to.
+    whatever is shown, and is given what the edit returned to add to. An edit `as_written` is made
+    to the score as it's kept, even while it's shown at concert pitch.
     """
     folder = job_folder(score_id)
     with edit_lock:
@@ -1361,7 +1365,7 @@ def apply_edit(score_id: str, change: Callable[[ET.Element], dict | str | None],
         edit.ensure_note_ids(root)
         marks.ensure_mark_ids(root)
         try:
-            with concert.editing(root):  # At concert pitch the edit is made to what's shown.
+            with contextlib.nullcontext() if as_written else concert.editing(root):  # At concert pitch the edit is made to what's shown.
                 extra = change(root)
         except edit.EditError as error:
             raise HTTPException(422, str(error)) from error
@@ -1611,10 +1615,20 @@ def change_parts(score_id: str, body: PartEdit) -> dict:
             if body.index is None and not body.note:
                 raise edit.EditError("Choose the instrument to remove first.")
             structure.remove_part(root, body.index if body.index is not None else structure.part_of(root, body.note))
+        elif body.action == "change":
+            # Another instrument, a name or both, as one edit, which one undo takes back.
+            if body.index is None or (not body.name and body.label is None):
+                raise edit.EditError("Choose the instrument to change, and what to make it.")
+            if body.name:
+                fretted.change_instrument(root, body.index, body.name)
+            if body.label is not None:
+                structure.rename_part(root, body.index, body.label)
         else:
             raise HTTPException(422, "Unknown instrument action")
 
-    done = apply_edit(score_id, change)
+    # An instrument changed at concert pitch keeps its page as written, as it does otherwise: its
+    # clefs and notes are changed where they're kept, not where concert pitch shows them.
+    done = apply_edit(score_id, change, as_written=body.action == "change")
     if body.action == "remove" and saved_mixer(job_folder(score_id)) is not None:
         # The next instrument added may be given the removed one's id, and mustn't take its levels.
         with edit_lock:
