@@ -128,6 +128,7 @@ function partItems() {
     ...(score?.parts ?? []).map((_, index) => ({ label: `${partLabel(index)} · ${KINDS[kindOfPart(index)].label.toLowerCase()}`, checked: index === activePart(), run: () => switchPart(index) })),
     null,
     { label: "Add an instrument…", keys: "I", run: openAddPart },
+    { label: "Change instrument…", enabled: Boolean(score), run: () => openChangePart(activePart()) },
   ];
 }
 

@@ -577,6 +577,10 @@ dialog .error { color: var(--bad); }
 .quickStart .add svg.icon { width: 15px; height: 15px; }
 .quickStart .add:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 .quickHint { color: var(--muted); font-size: 12.5px; margin: 0; }
+#changeQuick { margin: 14px 0 10px; }
+#changeQuick .start { min-height: 84px; padding-right: 14px; }
+#changeQuick .start[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.columns.single { grid-template-columns: 170px minmax(220px, 1fr); margin-top: 12px; }
 .columns { display: grid; grid-template-columns: 170px minmax(180px, 1fr) minmax(200px, 1fr); gap: 0; min-height: 300px; }
 .columns > div { display: flex; flex-direction: column; min-height: 0; padding: 0 12px; border-right: 1px solid var(--line); }
 .columns > div:first-child { padding-left: 0; }
@@ -629,6 +633,7 @@ body[data-mode="read"] #pages { gap: 16px; justify-content: center; }
   body.atHome #historyList { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 16px 12px; }
   .columns { grid-template-columns: 1fr; }
   .columns > div { border-right: 0; padding: 0 0 12px; }
+  .columns.single { grid-template-columns: 1fr; }
   .pickList { max-height: 150px; }
   #viewTools { right: 8px; bottom: 8px; }
   #viewTools #viewMode, #viewTools #zoomChoice { display: none; }

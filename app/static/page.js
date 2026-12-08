@@ -654,6 +654,7 @@ function draw() {
   if (instrumentShown()) drawInstrument(); // A new tuning or capo changes the neck.
   drawPartSwitch();
   drawPracticeChoices();
+  refreshKinds(); // A part made another instrument names its panel anew.
   refreshFollower();
   drawPageCount();
   drawCursor();
