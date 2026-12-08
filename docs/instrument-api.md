@@ -273,6 +273,28 @@ one of the score's marks and can't be selected.
   and a left hand's below. For "typing digits after selecting notes", send the selection's ids in
   order with one digit each, as `{"notes": [a, b, c], "text": "135"}`.
 
+## Changing a part's instrument and name
+
+`POST /api/scores/{id}/parts` with `{"action": "change", "index": 0, "name": "violin", "label": "Solo"}`
+makes the part at that place another instrument (`name`, an id from `GET /api/instruments`), names it
+(`label`, at most 100 letters, spaces collapsed; `""` leaves it to be called by its place), or both,
+as one edit. As MuseScore's Replace instrument does, the part takes the instrument's name, sound and
+transposition and keeps its id, so its mixer levels stay, and its notes stay where they stand on the
+page:
+
+- a guitar reads an octave below the treble clef, so music in a plain treble clef moves down with
+  its clef and looks the same; a clef of another shape is kept as it is;
+- a staff the instrument has more of, a piano's left hand, is added empty; one it has fewer of goes
+  if nothing is written on it, and otherwise the change is refused;
+- tablature is drawn again under an instrument that has it, and an instrument strung otherwise
+  drops the strings, frets, tuning and capo;
+- unlike the other edits, it's made to the score as written even while it's shown at concert
+  pitch, so a clarinet keeps the page and sounds a tone lower.
+
+`GET /api/scores/{id}` lists each part's MusicXML sound in `sounds` (`"strings.violin"`, or `""` for
+a read sheet's part and a plain staff), and each entry of `GET /api/instruments` has its `"sound"`, so
+the page can tell which instrument a part is whatever it's named.
+
 ## Playback
 
 `GET /api/scores/{id}/playback`:
