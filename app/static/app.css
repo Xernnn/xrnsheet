@@ -197,6 +197,19 @@ body.atHome .jobTile .actions { padding-left: 0; }
 body.atHome .jobTile .sheet .spinner { width: 30px; height: 30px; border-width: 3px; }
 .jobTile[data-state="failed"] .sheet svg.icon { color: var(--bad); }
 .jobTile[data-state="failed"] .state { color: var(--bad); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* What was deleted in the last week, folded away below the scores, each with its days left and Restore. */
+#deleted { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+#deletedToggle { width: 100%; justify-content: flex-start; gap: 8px; color: var(--muted); font-weight: 650; }
+#deletedToggle .label { flex: none; }
+#deletedToggle .count { flex: 1; text-align: left; font-variant-numeric: tabular-nums; font-weight: 400; }
+#deletedToggle[aria-expanded="true"] svg.icon:last-child { transform: rotate(180deg); }
+#deletedList { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+#deletedList li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; padding: 3px 6px; border-radius: var(--radius-small); }
+#deletedList li:hover { background: var(--raised); }
+#deletedList .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#deletedList .left { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#deletedList button { min-height: 26px; padding: 1px 9px; font-size: 12px; }
+body.atHome #deleted { max-width: 520px; }
 #toast { position: fixed; z-index: 45; top: 62px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 6px 6px 14px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 10px 30px var(--shadow); }
 #toastText { min-width: 0; }
 #toastAction { color: var(--accent); font-weight: 600; }
@@ -564,6 +577,10 @@ dialog .error { color: var(--bad); }
 .quickStart .add svg.icon { width: 15px; height: 15px; }
 .quickStart .add:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 .quickHint { color: var(--muted); font-size: 12.5px; margin: 0; }
+#changeQuick { margin: 14px 0 10px; }
+#changeQuick .start { min-height: 84px; padding-right: 14px; }
+#changeQuick .start[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.columns.single { grid-template-columns: 170px minmax(220px, 1fr); margin-top: 12px; }
 .columns { display: grid; grid-template-columns: 170px minmax(180px, 1fr) minmax(200px, 1fr); gap: 0; min-height: 300px; }
 .columns > div { display: flex; flex-direction: column; min-height: 0; padding: 0 12px; border-right: 1px solid var(--line); }
 .columns > div:first-child { padding-left: 0; }
@@ -616,6 +633,7 @@ body[data-mode="read"] #pages { gap: 16px; justify-content: center; }
   body.atHome #historyList { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 16px 12px; }
   .columns { grid-template-columns: 1fr; }
   .columns > div { border-right: 0; padding: 0 0 12px; }
+  .columns.single { grid-template-columns: 1fr; }
   .pickList { max-height: 150px; }
   #viewTools { right: 8px; bottom: 8px; }
   #viewTools #viewMode, #viewTools #zoomChoice { display: none; }

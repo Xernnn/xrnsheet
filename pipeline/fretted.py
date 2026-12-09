@@ -34,12 +34,15 @@ from pipeline.rhythm import NATURAL_SEMITONES, TAB_COPY, EditError, Event, conte
 from pipeline.structure import (
     BASS_STRINGS,
     GUITAR_STRINGS,
+    INSTRUMENTS,
+    TAB_CLEF,
     VOICES_PER_STAFF,
     at_sounding_pitch,
     ensure_attributes,
     instrument_of,
     opening_attributes,
     pitch_of_name,
+    replace_instrument,
     set_attribute,
     string_details,
     write_clef,
@@ -773,6 +776,32 @@ def set_tab(root: ET.Element, number: int, on: bool) -> None:
         if len(found) == 0:
             measure.remove(found)
     write_board(part, board.names, board.capo, board.standard)
+
+
+def change_instrument(root: ET.Element, number: int, name: str) -> None:
+    """Make a part another instrument, keeping its notes (see structure.replace_instrument), and its tablature with it.
+
+    Tablature is taken away first, each note keeping the string it was played on, and drawn again
+    under the part if the new instrument has it. The strings and frets kept on the notes, and the
+    tuning and capo, stay with an instrument strung the same, as an acoustic guitar for a classical
+    one. Any other drops them, as a guitar's fifth string isn't a violin's or a bass's.
+    """
+    parts = root.findall("part")
+    if not 0 <= number < len(parts):
+        raise EditError("There's no such instrument.")
+    if name not in INSTRUMENTS:
+        raise EditError("That isn't an instrument this app knows.")
+    instrument = INSTRUMENTS[name]
+    board = boards(root)[number]
+    if board is not None and board.tab:
+        set_tab(root, number, False)
+    if board is not None and instrument.strings != board.standard:
+        remove_details(parts[number])
+        for note in parts[number].iter("note"):
+            clear_fret(note)
+    replace_instrument(root, number, name)
+    if TAB_CLEF in instrument.clefs:
+        set_tab(root, number, True)
 
 
 def copy_of(root: ET.Element, part: ET.Element, board: Fretboard, note: ET.Element) -> ET.Element | None:

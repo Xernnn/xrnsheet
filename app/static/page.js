@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const UNSURE_BELOW = 0.8;
 let scoreId = null, score = null, selected = null, editing = null;
 let sheets = []; // What the library lists: scores, and sheets still being read or that couldn't be.
+let trashed = []; // And below them, what was deleted in the last week, to bring back.
 let opened = 0; // Counts the scores opened and closed, so an answer about one that's gone is dropped.
 let queue = Promise.resolve();
 const UNITS_PER_SPACE = 250; // The music font's outlines count 1000 to four staff spaces.
@@ -261,6 +262,46 @@ function drawTiles() {
   // A search that finds nothing says so, rather than leaving an empty space that looks like no library.
   $("libraryNone").hidden = !wanted || shown.length > 0 || !sheets.length;
   $("libraryNone").textContent = "No match";
+  drawDeleted();
+}
+
+// What was deleted in the last week, folded away at the foot of the library, as the server keeps it
+// that long: each with the days it has left, and Restore. The toast's Undo goes after a few seconds.
+const DAY_SECONDS = 24 * 60 * 60;
+
+function daysLeft(item, now = Date.now() / 1000) {
+  return Math.max(0, Math.ceil((item.until - now) / DAY_SECONDS));
+}
+
+function drawDeleted() {
+  const wanted = $("homeSearch").value.trim().toLowerCase();
+  const called = item => (item.status === "ready" ? item.title || "Untitled score" : sheetName(item));
+  const shown = trashed.filter(item => !wanted || `${called(item)} ${item.composer ?? ""}`.toLowerCase().includes(wanted));
+  $("deleted").hidden = shown.length === 0;
+  $("deletedCount").textContent = String(shown.length);
+  $("deletedList").hidden = $("deletedToggle").getAttribute("aria-expanded") !== "true";
+  $("deletedList").replaceChildren(...shown.map(item => {
+    const row = document.createElement("li");
+    row.dataset.deleted = item.id;
+    row.innerHTML = `<span class="name"></span><span class="left"></span><button type="button">Restore</button>`;
+    const name = called(item);
+    row.querySelector(".name").textContent = row.querySelector(".name").title = name;
+    row.querySelector(".left").textContent = `${daysLeft(item)}d`;
+    const button = row.querySelector("button");
+    button.setAttribute("aria-label", `Restore ${name}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      if (await restoreSheet(item.id, false)) toast(`${item.status === "ready" ? `“${name}”` : name} restored.`, { label: "Open", run: () => openScore(item.id) });
+    });
+    return row;
+  }));
+}
+
+function toggleDeleted() {
+  const open = $("deletedToggle").getAttribute("aria-expanded") !== "true";
+  $("deletedToggle").setAttribute("aria-expanded", String(open));
+  keepSetting("deletedOpen", open ? "yes" : "no");
+  drawDeleted();
 }
 
 let listed = 0; // Counts the times the library is asked for, so an answer overtaken by a later one is dropped.
@@ -269,7 +310,7 @@ async function drawHistory() {
   const asked = ++listed;
   let found;
   try {
-    found = await request("/api/scores");
+    [found, trashed] = await Promise.all([request("/api/scores"), request("/api/trash").catch(() => trashed)]);
   } catch {
     if (asked === listed) watchReading(true); // A sheet being read is asked about again, later.
     return;
@@ -467,10 +508,12 @@ async function restoreSheet(id, reopen) {
     await postJson(`/api/scores/${id}/restore`);
   } catch (error) {
     message(error.message);
-    return;
+    drawHistory(); // Emptied from the trash meanwhile, or back already: the library says which.
+    return false;
   }
   await drawHistory();
   if (reopen) openScore(id);
+  return true;
 }
 
 async function readAgain(id) {
@@ -611,6 +654,7 @@ function draw() {
   if (instrumentShown()) drawInstrument(); // A new tuning or capo changes the neck.
   drawPartSwitch();
   drawPracticeChoices();
+  refreshKinds(); // A part made another instrument names its panel anew.
   refreshFollower();
   drawPageCount();
   drawCursor();
@@ -1119,6 +1163,8 @@ function setUpPage() {
     label.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); label.click(); } });
   });
   $("homeSearch").addEventListener("input", drawTiles);
+  $("deletedToggle").setAttribute("aria-expanded", String(readSetting("deletedOpen", "no") === "yes"));
+  $("deletedToggle").addEventListener("click", toggleDeleted);
   setUpOriginal();
   $("readingCancel").addEventListener("click", () => removeSheet(scoreId));
   $("readingRemove").addEventListener("click", () => removeSheet(scoreId));

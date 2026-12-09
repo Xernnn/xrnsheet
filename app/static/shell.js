@@ -72,6 +72,7 @@ const SHORTCUTS = [
   ["Shift+←  →, Shift+click", "Select a stretch of notes. Shift with the keys above stretches it further"],
   ["Click an empty part of a measure", "Select the whole measure"],
   ["Ctrl+A", "Select everything on the staff"],
+  ["Ctrl+G", "Go to a bar by its number, and select it"],
   ["Ctrl+C  X  V", "Copy, cut, paste"],
   ["R", "Repeat this note or stretch"],
   ["Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"],
@@ -275,6 +276,7 @@ function menuList() {
       { label: "Delete", enabled: open, run: () => removeSheet(scoreId) },
       null,
       { label: "Title and composer…", enabled: open, run: openProject },
+      { label: "Change instrument…", enabled: open, run: () => openChangePart(activePart()) },
       { label: "Checked, for retraining", checked: open && Boolean(score.checked), enabled: open && !score.blank, run: markChecked },
       { label: "Parts…", enabled: open, run: openParts },
       null,
@@ -295,6 +297,7 @@ function menuList() {
       { label: "Paste", keys: "Ctrl+V", enabled: open && canPaste(), run: pasteHere },
       null,
       { label: "Select all", keys: "Ctrl+A", enabled: open, run: selectEverything },
+      { label: "Go to bar…", keys: "Ctrl+G", enabled: open, run: () => openCommands(BAR_PROMPT) },
       { label: "Delete", keys: "Del", enabled: target, run: () => noteAction("delete") },
       { label: "Delete selected measures", enabled: target, run: deleteBars },
     ] },
@@ -550,12 +553,14 @@ function setUpZoom() {
   setZoom(zoom);
 }
 
-// Choosing instruments: families, what's in the chosen family, and what has been picked so far.
-function makeChooser(holder, onChange) {
+// Choosing instruments: families, what's in the chosen family, and what has been picked so far. One
+// chooser `single` picks one instrument, the one a click chooses, and has no list of those picked.
+function makeChooser(holder, onChange, { single = false, onDouble = null } = {}) {
   const state = { family: FAMILIES[0], picked: [], chosen: null, wanted: "" };
+  holder.classList.toggle("single", single);
   holder.innerHTML = `<div><h3>Family</h3><ul class="pickList" data-list="families" role="listbox" aria-label="Family"></ul></div>
     <div><h3>Instruments</h3><input type="search" placeholder="Search" aria-label="Search instruments" style="margin-bottom: 8px"><ul class="pickList" data-list="instruments" role="listbox" aria-label="Instruments"></ul></div>
-    <div><h3>Your score</h3><ul class="pickList" data-list="picked" aria-label="Instruments chosen"></ul><div class="note" data-empty>None yet</div></div>`;
+    ${single ? "" : `<div><h3>Your score</h3><ul class="pickList" data-list="picked" aria-label="Instruments chosen"></ul><div class="note" data-empty>None yet</div></div>`}`;
   const list = name => holder.querySelector(`[data-list="${name}"]`);
   const add = id => { state.picked.push(id); draw(); onChange(state.picked); };
   function draw() {
@@ -573,13 +578,19 @@ function makeChooser(holder, onChange) {
       row.dataset.instrument = item.id;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(state.chosen === item.id));
-      row.innerHTML = `<span></span><button type="button" class="flat" aria-label="Add ${item.label}" title="Add">${icon("arrow")}</button>`;
+      row.innerHTML = single ? "<span></span>" : `<span></span><button type="button" class="flat" aria-label="Add ${item.label}" title="Add">${icon("arrow")}</button>`;
       row.firstChild.textContent = item.label;
+      if (single) {
+        row.addEventListener("click", () => { state.chosen = item.id; draw(); onChange([item.id]); });
+        row.addEventListener("dblclick", () => onDouble?.(item.id));
+        return row;
+      }
       row.addEventListener("click", () => { state.chosen = item.id; draw(); });
       row.addEventListener("dblclick", () => add(item.id));
       row.querySelector("button").addEventListener("click", event => { event.stopPropagation(); add(item.id); });
       return row;
     }));
+    if (single) return;
     list("picked").replaceChildren(...state.picked.map((id, index) => {
       const row = document.createElement("li");
       row.innerHTML = `<span></span><button type="button" class="flat" aria-label="Remove" title="Remove from the score">${icon("trash")}</button>`;
@@ -594,6 +605,13 @@ function makeChooser(holder, onChange) {
   holder.querySelector("input").addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
   state.reset = () => { state.picked = []; state.chosen = null; state.wanted = holder.querySelector("input").value = ""; state.family = FAMILIES[0]; draw(); onChange(state.picked); };
   state.add = add;
+  // Show one instrument chosen, in its family, as a part's own instrument is when it's changed.
+  state.choose = (id, family = instruments.find(item => item.id === id)?.family) => {
+    state.chosen = id;
+    state.wanted = holder.querySelector("input").value = "";
+    if (family) state.family = family;
+    draw();
+  };
   draw();
   return state;
 }
@@ -731,6 +749,60 @@ function openParts() {
     $("partsDialog").close();
   };
   $("partsDialog").showModal();
+}
+
+// Changing an instrument: another one for the part, keeping its notes, and the part's name. The
+// instruments xrnsheet is made for are cards, as in New score, and every other one is in the families
+// below them. The name follows the instrument chosen until it's typed.
+const change = { index: 0, from: null, chosen: null, named: false };
+let changeChooser = null;
+
+// Which instrument a part is, by its sound, a guitar with tablature being the one with it. A read
+// sheet's part has no sound, so it's none of them.
+function instrumentOfPart(index) {
+  const sound = score?.sounds?.[index];
+  if (!sound) return null;
+  const board = score.fretted?.[index];
+  const kind = !board?.tab ? "" : (score.partStaves?.[index] ?? 1) > 1 ? "-tab" : "-tab-only";
+  const same = instruments.filter(item => item.sound === sound);
+  return (same.find(item => (item.id.match(/-tab(-only)?$/)?.[0] ?? "") === kind) ?? same[0])?.id ?? null;
+}
+
+function chooseInstead(id) {
+  change.chosen = id;
+  if (!change.named) $("changeName").value = id === change.from ? score.parts[change.index] ?? "" : instruments.find(item => item.id === id)?.label ?? "";
+  for (const card of $("changeQuick").querySelectorAll("[data-quick]")) card.setAttribute("aria-pressed", String(card.dataset.quick === id));
+  if (changeChooser && changeChooser.chosen !== id) changeChooser.choose(id);
+  $("changeOk").disabled = !changeWanted();
+}
+
+// What the dialog would change: the instrument, the name, both or nothing.
+function changeWanted() {
+  const body = { action: "change", index: change.index };
+  if (change.chosen && change.chosen !== change.from) body.name = change.chosen;
+  const typed = $("changeName").value.split(/\s+/).filter(Boolean).join(" ");
+  if (change.named && typed !== (score.parts[change.index] ?? "")) body.label = typed;
+  return body.name || body.label !== undefined ? body : null;
+}
+
+function showChangeMore(on) {
+  $("changeChooser").hidden = !on;
+  $("changeMore").hidden = on;
+}
+
+async function openChangePart(index = activePart()) {
+  if (!score) return;
+  await loadInstruments();
+  changeChooser ??= makeChooser($("changeChooser"), ([id]) => chooseInstead(id), { single: true, onDouble: id => { chooseInstead(id); $("changeOk").click(); } });
+  Object.assign(change, { index, from: instrumentOfPart(index), chosen: null, named: false });
+  $("changeTitle").textContent = `Change ${partLabel(index)}`;
+  $("changeName").value = score.parts[index] ?? "";
+  $("changeName").placeholder = `Instrument ${index + 1}`;
+  changeChooser.reset();
+  changeChooser.choose(change.from, instruments.find(item => item.id === change.from)?.family ?? "Keyboards");
+  chooseInstead(change.from);
+  showChangeMore(Boolean(change.from) && !QUICK_INSTRUMENTS.some(([id]) => id === change.from));
+  $("changeDialog").showModal();
 }
 
 function openProject() {
@@ -872,14 +944,35 @@ function setUpShell() {
       throw error;
     }
   }));
+  $("partChange").addEventListener("click", () => openChangePart(activePart()));
+  $("changeQuick").replaceChildren(...QUICK_INSTRUMENTS.map(([id, label, drawn]) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "start";
+    card.dataset.quick = id;
+    card.title = label;
+    card.innerHTML = `${icon(drawn)}<span class="name"></span>`;
+    card.querySelector(".name").textContent = label;
+    card.addEventListener("click", () => chooseInstead(id));
+    card.addEventListener("dblclick", () => $("changeOk").click());
+    return card;
+  }));
+  $("changeMore").addEventListener("click", () => showChangeMore(true));
+  $("changeName").addEventListener("input", () => { change.named = true; $("changeOk").disabled = !changeWanted(); });
+  $("changeDialog").querySelector("form").addEventListener("submit", event => {
+    const body = changeWanted();
+    if (!body) { event.preventDefault(); return; }
+    enqueue(() => send("parts", body));
+  });
   $("partDialog").querySelector("form").addEventListener("submit", () => {
     const names = [...partChooser.picked];
     enqueue(() => send("parts", { action: "add", names }));
   });
   // A dialog opened from a menu has nothing to hand the focus back to, since the menu has gone. Its
-  // field would keep it after closing and swallow every key meant for the score.
+  // field would keep it after closing and swallow every key meant for the score. One opened again
+  // before its close event arrives, as the palette is by Go to bar… in it, keeps its focus.
   document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("close", () => {
-    if (dialog.contains(document.activeElement)) document.activeElement.blur();
+    if (!dialog.open && dialog.contains(document.activeElement)) document.activeElement.blur();
   }));
   $("markEdit").addEventListener("click", openSelectedMark);
   $("markDelete").addEventListener("click", removeMark);

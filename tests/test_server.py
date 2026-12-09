@@ -1364,6 +1364,32 @@ def test_a_deleted_score_leaves_the_library_and_comes_back_if_undone(client, rea
     assert client.post(f"{url}/restore").status_code == 404  # Nothing left to bring back.
 
 
+def test_the_deleted_scores_of_the_last_week_are_listed_to_bring_back(client, ready_score, monkeypatch):
+    """The toast's Undo went after 10 seconds, and then a deleted score couldn't be had back, though it was kept a week."""
+    assert client.get("/api/trash").json() == []
+    client.post(f"/api/scores/{ready_score}/title", json={"title": "Maple Leaf Rag", "composer": "Scott Joplin"})
+    client.delete(f"/api/scores/{ready_score}")
+    monkeypatch.setattr(server, "recognize_job", lambda folder, upload: server.write_status(folder, "failed", server.NO_STAVES))
+    failed = upload_photo(client, "blurry.jpg")
+    assert until(lambda: not server.line)
+    client.delete(f"/api/scores/{failed}")
+    old = blank(client)
+    client.delete(f"/api/scores/{old}")
+    week = time.time() - server.TRASH_SECONDS - 60
+    os.utime(server.JOB_DIR / server.TRASH / old, (week, week))  # Kept past its week, as when it isn't emptied yet.
+    day = time.time() - 24 * 60 * 60
+    os.utime(server.JOB_DIR / server.TRASH / ready_score, (day, day))
+    listed = client.get("/api/trash").json()
+    assert [item["id"] for item in listed] == [failed, ready_score]  # Newest first, and only from the last week.
+    sheet, score = listed
+    assert (sheet["status"], sheet["name"]) == ("failed", "blurry.jpg")
+    assert (score["status"], score["title"], score["composer"]) == ("ready", "Maple Leaf Rag", "Scott Joplin")
+    assert score["until"] - score["deleted"] == server.TRASH_SECONDS and abs(score["deleted"] - day) < 1
+    assert client.post(f"/api/scores/{ready_score}/restore").json() == {"id": ready_score}
+    assert [item["id"] for item in client.get("/api/trash").json()] == [failed]
+    assert [sheet["id"] for sheet in client.get("/api/scores").json()] == [ready_score]
+
+
 def test_the_trash_is_emptied_a_week_after_a_delete(client, ready_score):
     client.delete(f"/api/scores/{ready_score}")
     kept = server.JOB_DIR / server.TRASH / ready_score
@@ -1698,8 +1724,8 @@ def test_a_new_score_that_cannot_be_made_is_refused_whole(client, body):
 
 def test_instruments_are_listed_by_family_for_the_chooser(client):
     found = client.get("/api/instruments").json()
-    assert {"id": "violin", "label": "Violin", "family": "Strings - Bowed"} in found
-    assert {"id": "treble", "label": "Treble staff", "family": "Plain staves"} in found
+    assert {"id": "violin", "label": "Violin", "family": "Strings - Bowed", "sound": "strings.violin"} in found
+    assert {"id": "treble", "label": "Treble staff", "family": "Plain staves", "sound": ""} in found
     assert len({item["id"] for item in found}) == len(found)
 
 
@@ -1712,6 +1738,33 @@ def test_instruments_are_added_together_and_removed_by_their_place(client):
     assert client.post(f"/api/scores/{score_id}/parts", json={"action": "remove", "index": 1}).json()["parts"] == ["Voice", "Cello"]
     assert client.post(f"/api/scores/{score_id}/parts", json={"action": "remove", "index": 7}).status_code == 422
     assert client.post(f"/api/scores/{score_id}/parts", json={"action": "add"}).status_code == 422
+
+
+def test_a_part_is_made_another_instrument_and_named_in_one_edit(client, ready_score):
+    """A read sheet's part was "Instrument 1" on a keyboard's sound for good: it couldn't be swapped or named."""
+    url = f"/api/scores/{ready_score}"
+    first = client.get(url).json()
+    assert (first["parts"], first["sounds"]) == (["x"], [""])
+    data = client.post(f"{url}/parts", json={"action": "change", "index": 0, "name": "violin", "label": "Solo violin"}).json()
+    assert (data["parts"], data["sounds"], data["partIds"]) == (["Solo violin"], ["strings.violin"], first["partIds"])
+    assert client.post(f"{url}/undo").json()["parts"] == ["x"]  # One edit, undone at once.
+    client.post(f"{url}/redo")
+    assert client.post(f"{url}/parts", json={"action": "change", "index": 0, "label": "Violin I"}).json()["sounds"] == ["strings.violin"]
+    changed = client.post(f"{url}/parts", json={"action": "change", "index": 0, "name": "guitar-tab"}).json()
+    assert changed["parts"] == ["Guitar"] and changed["fretted"][0]["tab"] and changed["partStaves"] == [2]
+    for wrong in ({"index": 3, "name": "violin"}, {"index": 0, "name": "kazoo"}, {"name": "violin"}, {"index": 0}, {"index": 0, "label": "x" * 101}):
+        assert client.post(f"{url}/parts", json={"action": "change"} | wrong).status_code == 422, wrong
+
+
+def test_an_instrument_changed_at_concert_pitch_keeps_its_page_as_written(client):
+    score_id = blank(client, clef="treble")
+    url = f"/api/scores/{score_id}"
+    write(client, score_id, first_id(client, score_id), "C")
+    written = lambda: [(note.findtext("pitch/step"), note.findtext("pitch/octave")) for note in saved(client, score_id).iter("note") if note.find("pitch") is not None]
+    before = written()
+    client.post(f"{url}/concert", json={"on": True})
+    assert client.post(f"{url}/parts", json={"action": "change", "index": 0, "name": "clarinet"}).json()["concertPitch"]
+    assert written() == before and before[0][0] == "C"  # As it was written, now for a clarinet, which sounds a tone lower.
 
 
 def test_the_keys_musescore_users_reach_for_are_note_actions(client):

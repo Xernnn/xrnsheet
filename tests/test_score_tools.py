@@ -8,9 +8,9 @@ from fractions import Fraction
 
 import pytest
 import verovio
-from helpers import note, parsed
+from helpers import note, parsed, rest
 
-from pipeline import edit, engrave, marks, rhythm, structure, transpose
+from pipeline import edit, engrave, fretted, marks, rhythm, structure, transpose
 from pipeline.midi_file import channel_of, midi_bytes, variable_length
 from pipeline.musicxml import read_score_file, to_text
 from pipeline.playback import play_order, playback
@@ -134,6 +134,127 @@ def test_a_player_can_have_their_own_part():
     assert len(single.findall("part")) == 1
     assert len(root.findall("part")) == 2
     drawn(single)
+
+
+def read_sheet():
+    """A part as a sheet is read: no name, no sound, no clef, three notes and a rest."""
+    root = parsed(note("E") + note("G") + note("C", 5) + rest())
+    root.find("part-list/score-part/part-name").text = ""
+    edit.ensure_note_ids(root)
+    return root
+
+
+def pitches(root, part=0, staff=None):
+    return [(found.findtext("pitch/step"), int(found.findtext("pitch/octave"))) for found in root.findall("part")[part].iter("note") if found.find("pitch") is not None and (staff is None or (found.findtext("staff") or "1") == staff)]
+
+
+def entry(root, part=0):
+    return root.findall("part-list/score-part")[part]
+
+
+def test_a_read_part_becomes_a_violin_keeping_its_notes():
+    """A read sheet came as "Instrument 1" on a keyboard's sound, and the only way to a violin was to add one and copy the notes over."""
+    root = read_sheet()
+    fretted.change_instrument(root, 0, "violin")
+    assert structure.part_names(root) == ["Violin"] and entry(root).findtext("score-instrument/instrument-sound") == "strings.violin"
+    assert playback(root)["programs"] == [41]
+    assert pitches(root) == [("E", 4), ("G", 4), ("C", 5)] and root.find("part/measure/attributes/transpose") is None
+    assert structure.check_measures(root) == []
+    drawn(root)
+
+
+def test_a_part_made_a_guitar_keeps_its_notes_where_they_stand():
+    """A guitar reads an octave below the treble clef, so the notes move down with its clef and the page looks the same."""
+    root = read_sheet()
+    fretted.change_instrument(root, 0, "guitar")
+    clef = root.find("part/measure/attributes/clef")
+    assert (clef.findtext("sign"), clef.findtext("line"), clef.findtext("clef-octave-change")) == ("G", "2", "-1")
+    assert pitches(root) == [("E", 3), ("G", 3), ("C", 4)]
+    assert fretted.boards(root)[0] is not None and playback(root)["programs"] == [25]
+    drawn(root)
+
+
+def test_a_part_made_a_guitar_with_tablature_has_it_drawn_below():
+    root = read_sheet()
+    fretted.change_instrument(root, 0, "guitar-tab")
+    fretted.sync(root)
+    board = fretted.boards(root)[0]
+    assert board.tab == ["2"] and structure.part_staves(root) == [2]
+    assert pitches(root, staff="1") == [("E", 3), ("G", 3), ("C", 4)] == pitches(root, staff="2")
+    assert structure.check_measures(root) == []
+    drawn(root)
+
+
+def test_a_guitar_made_a_violin_loses_its_tablature_and_frets():
+    root = read_sheet()
+    fretted.change_instrument(root, 0, "guitar-tab")
+    fretted.sync(root)
+    fretted.change_instrument(root, 0, "violin")
+    assert structure.part_staves(root) == [1] and fretted.boards(root)[0] is None
+    assert pitches(root) == [("E", 4), ("G", 4), ("C", 5)]  # Back up with the plain clef, where they stood.
+    assert not list(root.iter("fret")) and not list(root.iter("staff-details"))
+    assert structure.check_measures(root) == []
+    drawn(root)
+
+
+def test_a_part_made_a_piano_gets_an_empty_left_hand():
+    root = read_sheet()
+    root.find("part/measure").set("implicit", "yes")  # A pickup's left hand is as short as its right.
+    fretted.change_instrument(root, 0, "piano")
+    assert structure.part_staves(root) == [2] and structure.part_names(root) == ["Piano"]
+    assert [clef.findtext("sign") for clef in root.find("part/measure/attributes").findall("clef")] == ["G", "F"]
+    assert pitches(root) == pitches(root, staff="1") == [("E", 4), ("G", 4), ("C", 5)]
+    assert structure.check_measures(root) == []
+    drawn(root)
+
+
+def test_a_piano_becomes_a_violin_only_if_its_left_hand_is_empty():
+    root = blank(clef="piano")
+    melody(root, "C", "D")
+    fretted.change_instrument(root, 0, "violin")
+    assert structure.part_staves(root) == [1] and pitches(root) == [("C", 5), ("D", 5)]
+    assert all(clef.get("number") is None for clef in root.iter("clef")) and structure.check_measures(root) == []
+    drawn(root)
+    root = blank(clef="piano")
+    left = bars(root)[0].findall("note")[1].get("id")
+    edit.write_note(root, left, "quarter", 0, "C")
+    with pytest.raises(EditError, match="Staff 2 has notes, and Violin has one staff"):
+        fretted.change_instrument(root, 0, "violin")
+
+
+def test_a_transposing_instrument_keeps_the_page_as_written():
+    root = read_sheet()
+    fretted.change_instrument(root, 0, "clarinet")
+    transpose = root.find("part/measure/attributes/transpose")
+    assert (transpose.findtext("diatonic"), transpose.findtext("chromatic")) == ("-1", "-2")
+    assert pitches(root) == [("E", 4), ("G", 4), ("C", 5)] and root.find("part/measure/attributes/key/fifths").text == "0"
+
+
+def test_a_changed_part_keeps_its_id_and_its_mixer_levels():
+    root = blank()
+    structure.add_part(root, "violin")
+    midi = entry(root, 1).find("midi-instrument")
+    for tag, value in (("volume", "50"), ("pan", "-30")):
+        ET.SubElement(midi, tag).text = value
+    fretted.change_instrument(root, 1, "cello")
+    assert [found.get("id") for found in root.findall("part")] == ["P1", "P2"]
+    assert [child.tag for child in entry(root, 1).find("midi-instrument")] == ["midi-program", "volume", "pan"]
+    assert (entry(root, 1).findtext("midi-instrument/midi-program"), entry(root, 1).findtext("midi-instrument/volume")) == ("43", "50")
+    assert [child.tag for child in entry(root, 1)] == ["part-name", "score-instrument", "midi-instrument"]
+
+
+def test_a_part_can_be_named():
+    root = read_sheet()
+    structure.rename_part(root, 0, "  Violin   I ")
+    assert structure.part_names(root) == ["Violin I"]
+    structure.rename_part(root, 0, "")
+    assert structure.part_names(root) == [""]
+    with pytest.raises(EditError):
+        structure.rename_part(root, 0, "x" * 101)
+    with pytest.raises(EditError):
+        structure.rename_part(root, 1, "Viola")
+    with pytest.raises(EditError):
+        fretted.change_instrument(root, 0, "kazoo")
 
 
 def test_chords_in_two_parts_are_listed_in_drawn_order():

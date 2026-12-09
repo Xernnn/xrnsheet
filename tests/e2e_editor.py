@@ -3872,6 +3872,138 @@ def test_a_rest_in_the_instrument_box(page, base: str, created: list[str]) -> No
     page.keyboard.press("Escape")
 
 
+def bar_selected(page) -> int:
+    """Which bar is selected, or has the cursor while writing, counted from 0."""
+    return page.evaluate("() => measureIndexOf(document.getElementById(editor.on ? plainId(editor.cursor) : range?.first ?? selected))")
+
+
+def test_go_to_bar(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """There was no way to a bar by its number, for when practice says "bar 32 again", but to scroll and look."""
+    open_blank(page, base, created, bars=12)
+    page.select_option("#pickupChoice", "4")  # Bars are then numbered from 0, as the page numbers them.
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Control+g")
+    check("Ctrl+G opens the command palette with bar typed", page.is_visible("#commandDialog") and page.input_value("#commandInput") == "bar ", page.input_value("#commandInput"))
+    page.keyboard.type("9")
+    first = page.locator("#commandList li").first
+    check("a number typed after it offers to go to that bar", first.locator(".what").inner_text() == "Go to bar 9" and first.get_attribute("aria-disabled") == "false", first.inner_text())
+    if shots:
+        page.screenshot(path=str(shots / "go_to_bar.png"))
+    page.keyboard.press("Enter")
+    settle(page)
+    check("Enter selects that bar, as the page numbers it after a pickup", page.is_hidden("#commandDialog") and bar_selected(page) == 9 and page.inner_text("#propMeasureName") == "Measure 9", (bar_selected(page), page.inner_text("#propMeasureName")))
+    box = page.evaluate("() => { const box = document.querySelectorAll('#pages g.measure')[9].getBoundingClientRect(), room = $('desk').getBoundingClientRect(); return box.top >= room.top && box.bottom <= room.bottom; }")
+    check("and it's in sight", box)
+    command(page, "bar 0")
+    settle(page)
+    check("bar 0 is the pickup", bar_selected(page) == 0)
+    page.keyboard.press("Control+Shift+P")
+    page.fill("#commandInput", "bar 40")
+    first = page.locator("#commandList li").first
+    check("a bar the score doesn't have can't be gone to", first.locator(".what").inner_text() == "Go to bar 40" and first.get_attribute("aria-disabled") == "true", first.inner_text())
+    page.keyboard.press("Enter")
+    check("so Enter leaves the palette open", page.is_visible("#commandDialog"))
+    page.fill("#commandInput", "m4")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("m4 goes to bar 4 too", bar_selected(page) == 4)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Alt+r")
+    settle(page)
+    page.keyboard.press("Control+g")
+    page.keyboard.type("11")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("in Read, Ctrl+G goes there too", page.evaluate("() => currentMode()") == "read" and bar_selected(page) == 11)
+    page.keyboard.press("Alt+w")
+    settle(page)
+    page.keyboard.press("n")
+    settle(page)
+    command(page, "go to bar")
+    check("Edit ▸ Go to bar… opens it with bar typed", page.is_visible("#commandDialog") and page.input_value("#commandInput") == "bar ", page.input_value("#commandInput"))
+    page.keyboard.type("3")
+    page.keyboard.press("Enter")
+    settle(page)
+    check("and while writing it moves the cursor to that bar's start", page.evaluate("() => editor.on") and bar_selected(page) == 3, (page.evaluate("() => [editor.on, editor.cursor]"), bar_selected(page)))
+    page.keyboard.press("Escape")
+    settle(page)
+
+
+def change_to(page, card: str | None = None, name: str | None = None) -> None:
+    """Change the instrument being worked with through the inspector's Change, to a card's or a name."""
+    score_pane(page)
+    page.click("#partChange")
+    if card:
+        page.click(f'#changeQuick [data-quick="{card}"]')
+    if name is not None:
+        page.fill("#changeName", name)
+    page.click("#changeOk")
+    settle(page)
+
+
+def test_change_instrument(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """A read sheet's "Instrument 1" stayed on a keyboard's sound for good: no part could be swapped for another instrument, or named."""
+    score_id = open_blank(page, base, created, bars=4)
+    page.keyboard.press("5")
+    page.keyboard.type("cdef", delay=0)
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    page.keyboard.press("Escape")
+    settle(page)
+    written = pitched(read_notes(base, score_id))
+    score_pane(page)
+    page.click("#partChange")
+    check("Change opens on the part, with its name", page.is_visible("#changeDialog") and page.input_value("#changeName") == "Music" and page.inner_text("#changeTitle") == "Change Music", page.inner_text("#changeTitle"))
+    check("a plain staff is none of the instruments, and there's nothing to change yet", page.locator('#changeQuick [aria-pressed="true"]').count() == 0 and page.is_disabled("#changeOk"))
+    page.click('#changeQuick [data-quick="violin"]')
+    check("a card chosen is pressed, and the name follows it", page.get_attribute('#changeQuick [data-quick="violin"]', "aria-pressed") == "true" and page.input_value("#changeName") == "Violin" and page.is_enabled("#changeOk"))
+    if shots:
+        page.screenshot(path=str(shots / "change_instrument.png"))
+    page.click("#changeOk")
+    settle(page)
+    check("the part is a violin, with its fingerboard", page.locator("#partList li").all_inner_texts() == ["Violin"] and page.evaluate("() => [kindOfPart(0), instrumentLabel()]") == ["violin", "Fingerboard"], page.evaluate("() => [score.parts, kindOfPart(0)]"))
+    check("and keeps its notes", pitched(read_notes(base, score_id)) == written, pitched(read_notes(base, score_id)))
+    check("which the panel below is named for", page.inner_text('#dockTabs [data-dock="instrument"]') == "Fingerboard", page.inner_text('#dockTabs [data-dock="instrument"]'))
+    change_to(page, name="Solo")
+    check("a name typed names it", page.locator("#partList li").all_inner_texts() == ["Solo"] and page.inner_text("#partName") == "Solo", page.locator("#partList li").all_inner_texts())
+    check("and a violin named so is still a violin, by its sound", page.evaluate("() => [kindOfPart(0), playerOf(0)]") == ["violin", "violinist"], page.evaluate("() => [kindOfPart(0), playerOf(0)]"))
+    page.click("#partChange")
+    check("opened again, its own card is pressed and its name kept", page.get_attribute('#changeQuick [data-quick="violin"]', "aria-pressed") == "true" and page.input_value("#changeName") == "Solo" and page.is_disabled("#changeOk"))
+    page.click('#changeQuick [data-quick="cello"]')
+    page.keyboard.press("Escape")
+    settle(page)
+    check("Escape changes nothing", page.evaluate("() => [score.parts, score.sounds]") == [["Solo"], ["strings.violin"]])
+    page.keyboard.press("Control+z")
+    settle(page)
+    check("one undo takes a change back", page.evaluate("() => score.parts") == ["Violin"])
+    change_to(page, card="piano")
+    check("a piano gets a left hand, which practice offers", page.evaluate("() => [score.partStaves, practiceChoices().map(([key]) => key)]") == [[2], ["part:0", "staff:0:1", "staff:0:2"]], page.evaluate("() => [score.partStaves, practiceChoices()]"))
+    page.evaluate("() => { practice.waitFor = 'staff:0:2'; drawPracticeChoices(); }")
+    change_to(page, card="guitar-tab")
+    check("a guitar gets its tablature, its notes down an octave with its clef", page.evaluate("() => [score.parts, score.fretted[0]?.tab, score.partStaves]") == [["Guitar"], True, [2]] and pitched(read_notes(base, score_id))[:4] == [f"{name[0]}{int(name[1:]) - 1}" for name in written], (page.evaluate("() => [score.parts, score.partStaves]"), pitched(read_notes(base, score_id))))
+    check("and practice no longer waits for a left hand it hasn't got", page.evaluate("() => practice.waitFor") == "off", page.evaluate("() => practice.waitFor"))
+    score_pane(page)
+    page.click("#partChange")
+    check("a guitar with tablature is the card with it", page.get_attribute('#changeQuick [data-quick="guitar-tab"]', "aria-pressed") == "true")
+    page.click("#changeMore")
+    page.fill("#changeChooser input", "double")
+    page.click('#changeChooser [data-instrument="double-bass"]')
+    check("every other instrument is under More", page.input_value("#changeName") == "Double Bass" and page.locator('#changeQuick [aria-pressed="true"]').count() == 0)
+    if shots:
+        page.screenshot(path=str(shots / "change_instrument_more.png"))
+    page.click("#changeOk")
+    settle(page)
+    check("which it becomes", page.evaluate("() => [score.parts, score.fretted[0], kindOfPart(0), playerOf(0)]") == [["Double Bass"], None, "violin", "double bassist"], page.evaluate("() => [score.parts, kindOfPart(0)]"))
+    command(page, "change instrument")
+    check("the palette has it too", page.is_visible("#changeDialog") and page.is_visible("#changeChooser"))
+    page.keyboard.press("Escape")
+    settle(page)
+
+
 def test_command_palette(page, base: str, created: list[str]) -> None:
     score_id = written_melody(page, base, created, tune="cdef")
     page.keyboard.press("Escape")
@@ -5924,6 +6056,50 @@ def test_deleting_a_score(page, base: str, created: list[str]) -> None:
     check("and Undo brings it back open", there() and page.is_visible("#pages svg") and page.inner_text("#scoreName") == "Delete me")
 
 
+def test_recently_deleted(page, base: str, shots: Path | None, created: list[str]) -> None:
+    """A deleted score came back only by the toast's Undo, which goes after 10 seconds, though the server kept it a week."""
+    doomed = post_json(base, "/api/scores/blank", {"measures": 2, "title": "Bring Me Back"})["id"]
+    created.append(doomed)
+    page.goto(base)
+    tile = page.locator(f'#historyList a[data-score="{doomed}"]')
+    tile.wait_for()
+    if page.get_attribute("#deletedToggle", "aria-expanded") == "true":
+        page.click("#deletedToggle")
+    tile.click(button="right")
+    page.locator(".menu button", has_text="Delete").click()
+    page.wait_for_selector(f'#historyList a[data-score="{doomed}"]', state="detached")
+    page.click("#toastClose")  # As when the Undo has gone.
+    row = page.locator(f'#deletedList li[data-deleted="{doomed}"]')
+    row.wait_for(state="attached")
+    count = page.inner_text("#deletedCount")
+    check("the library ends with what was deleted, folded away, with how many", page.is_visible("#deletedToggle") and row.is_hidden() and count.isdigit() and int(count) >= 1, count)
+    page.click("#deletedToggle")
+    check("which opens to the score, with the days it has left", row.is_visible() and row.locator(".name").inner_text() == "Bring Me Back" and row.locator(".left").inner_text() == "7d", row.inner_text())
+    if shots:
+        page.screenshot(path=str(shots / "deleted.png"), full_page=True)
+    page.fill("#homeSearch", "bring me back")
+    page.wait_for_timeout(100)
+    check("the library's search finds it there too", row.is_visible())
+    page.fill("#homeSearch", "nothing is called this")
+    page.wait_for_timeout(100)
+    check("and leaves the list out when it finds nothing there", page.is_hidden("#deleted"))
+    page.fill("#homeSearch", "")
+    page.reload()
+    row.wait_for(state="attached")
+    check("the list stays open as it was left", page.get_attribute("#deletedToggle", "aria-expanded") == "true" and row.is_visible())
+    page.click("#deletedToggle")
+    check("a click folds it away again", page.get_attribute("#deletedToggle", "aria-expanded") == "false" and page.is_hidden("#deletedList"))
+    page.click("#deletedToggle")
+    row.locator("button", has_text="Restore").click()
+    tile.wait_for()
+    check("Restore puts it back in the library, and takes it off the list", doomed in listed(base) and row.count() == 0)
+    check("and says so, with Open", page.inner_text("#toastText") == "“Bring Me Back” restored." and page.inner_text("#toastAction") == "Open", page.inner_text("#toastText"))
+    page.click("#toastAction")
+    page.wait_for_function("id => scoreId === id && score !== null", arg=doomed)
+    check("which opens it", page.inner_text("#scoreName") == "Bring Me Back")
+    page.evaluate("() => { keepSetting('deletedOpen', 'no'); $('deletedToggle').setAttribute('aria-expanded', 'false'); }")  # As the other checks found it.
+
+
 def head_point(page, element_id: str) -> tuple[float, float]:
     """The middle of a note's head, where a mouse aims."""
     box = page.evaluate("""id => {
@@ -6206,11 +6382,14 @@ def main() -> None:
             test_a_score_that_is_gone_says_so(context, base)
             test_library_search_by_composer(page, base, created)
             test_deleting_a_score(page, base, created)
+            test_recently_deleted(page, base, arguments.shots, created)
             test_another_score_opened_while_writing(page, base, created)
             test_a_score_opens_at_its_start(page, base, created)
             test_inspector(page, base, arguments.shots, created)
             test_a_rest_in_the_instrument_box(page, base, created)
             test_command_palette(page, base, created)
+            test_go_to_bar(page, base, arguments.shots, created)
+            test_change_instrument(page, base, arguments.shots, created)
             test_dynamics_found_by_name(page, base, created)
             test_fretboard(page, base, arguments.shots, created)
             test_fingerboard_and_switcher(page, base, arguments.shots, created)

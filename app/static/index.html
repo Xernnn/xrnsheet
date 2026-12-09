@@ -55,6 +55,10 @@
     <div id="homeScroll"><div id="historyList" role="list"></div>
       <p id="libraryNone" role="status" hidden></p>
       <div id="libraryEmpty" hidden><h3>No scores</h3></div>
+      <section id="deleted" aria-label="Deleted" hidden>
+        <button id="deletedToggle" type="button" class="flat" aria-expanded="false" aria-controls="deletedList"><span data-icon="trash"></span><span class="label">Deleted</span><span id="deletedCount" class="count"></span><span data-icon="down"></span></button>
+        <ul id="deletedList" aria-label="Deleted scores" hidden></ul>
+      </section>
     </div>
   </aside>
 
@@ -226,6 +230,7 @@
           <ul id="partList" role="listbox" aria-label="Instruments in this score"></ul>
           <div class="row">
             <button id="partAdd" title="Add instruments (I)"><span data-icon="plus"></span>Add</button>
+            <button id="partChange" title="Change instrument"><span data-icon="pen"></span>Change</button>
             <button id="partRemove" title="Remove instrument" disabled><span data-icon="trash"></span>Remove</button>
             <button id="partsButton" title="Parts"><span data-icon="parts"></span>Parts</button>
           </div>
@@ -342,6 +347,19 @@
     <h2 id="partTitle">Add instruments</h2>
     <div class="content"><div class="columns" id="partChooser"></div></div>
     <div class="buttons"><button type="button" data-close>Cancel</button><button type="submit" id="partOk" class="primary" disabled>Add</button></div>
+  </form>
+</dialog>
+
+<dialog id="changeDialog" aria-labelledby="changeTitle">
+  <form method="dialog">
+    <h2 id="changeTitle">Change instrument</h2>
+    <div class="content">
+      <label class="field">Name<input id="changeName" maxlength="100" autocomplete="off" spellcheck="false"></label>
+      <div id="changeQuick" class="quickStart" role="group" aria-label="Instrument"></div>
+      <div class="quickFoot"><span></span><button type="button" id="changeMore">More instruments…</button></div>
+      <div class="columns" id="changeChooser" hidden></div>
+    </div>
+    <div class="buttons"><button type="button" data-close>Cancel</button><button type="submit" id="changeOk" class="primary" disabled>Change</button></div>
   </form>
 </dialog>
 

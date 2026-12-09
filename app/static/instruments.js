@@ -74,10 +74,16 @@ function titleOnNeck(midi, id, part) {
 }
 
 // What kind of instrument a part is: a guitar, bass or anything else with frets has a fretboard, and
-// otherwise it goes by its name and, once playback has been fetched, its sound.
+// otherwise it goes by the sound the score names for it, as a violin named "Solo" is still a violin,
+// then by its name and, once playback has been fetched, its program.
+const KIND_SOUNDS = [[/^strings\./, "violin"], [/^keyboard\.|^pitched-percussion\.marimba/, "piano"]];
+
 function kindOfPart(index) {
   const name = (score?.parts?.[index] ?? "").toLowerCase();
   if (score?.fretted?.[index]) return "guitar";
+  const sound = score?.sounds?.[index] ?? "";
+  const known = KIND_SOUNDS.find(([pattern]) => pattern.test(sound));
+  if (known) return known[1];
   if (/violin|viola|fiddle|cello|double bass|contrabass/.test(name)) return "violin";
   if (/bass/.test(name)) return /piano|keyboard/.test(name) ? "piano" : "other";
   if (/guitar/.test(name)) return "guitar";
@@ -91,7 +97,7 @@ function kindOfPart(index) {
 
 // Who plays a part, as the inspector names them: a bass's bassist, a guitar's guitarist.
 function playerOf(index) {
-  const name = (score?.parts?.[index] ?? "").toLowerCase();
+  const name = `${score?.parts?.[index] ?? ""} ${score?.sounds?.[index] ?? ""}`.toLowerCase();
   if (/bass/.test(name) && kindOfPart(index) === "guitar") return "bassist";
   if (/double bass|contrabass/.test(name)) return "double bassist";
   if (/cello/.test(name)) return "cellist";
@@ -181,7 +187,7 @@ function instrumentShown() {
 // A part's neck: a fretted part's strings as the score tunes them, with its frets and capo.
 // Which hand plays a bowed part: a cello's, a double bass's, or a violin's and a viola's.
 function handOf(part) {
-  const name = (score?.parts?.[part] ?? "").toLowerCase();
+  const name = `${score?.parts?.[part] ?? ""} ${score?.sounds?.[part] ?? ""}`.toLowerCase();
   const program = playState.data?.programs?.[part];
   if (/double bass|contrabass/.test(name) || program === 44) return HANDS.bass;
   if (/cello/.test(name) || program === 43) return HANDS.cello;
