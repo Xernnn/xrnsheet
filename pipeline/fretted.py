@@ -800,8 +800,33 @@ def change_instrument(root: ET.Element, number: int, name: str) -> None:
         for note in parts[number].iter("note"):
             clear_fret(note)
     replace_instrument(root, number, name)
-    if TAB_CLEF in instrument.clefs:
+    if instrument.clefs == (TAB_CLEF,):
+        tab_alone(root, number)
+    elif TAB_CLEF in instrument.clefs:
         set_tab(root, number, True)
+
+
+def tab_alone(root: ET.Element, number: int) -> None:
+    """Make a part of one standard staff tablature on its own, as a new "tablature only" score is.
+
+    The staff becomes the TAB staff and its notes are the music, each keeping the string it was played
+    on. The reverse of set_tab taking tablature on its own away.
+    """
+    part, board = part_and_board(root, number)
+    if board.tab or board.staves != 1:
+        raise EditError("Only an instrument with one standard staff becomes tablature on its own.")
+    for measure in part.findall("measure"):
+        for attributes in measure.findall("attributes"):
+            for clef in attributes.findall("clef"):
+                attributes.remove(clef)  # A clef change partway through would end the tablature.
+    clef = ET.Element("clef")
+    write_clef(clef, TAB_CLEF)
+    set_attribute(first_attributes(part), clef)
+    for measure in part.findall("measure"):
+        for attributes in measure.findall("attributes"):
+            if len(attributes) == 0:
+                measure.remove(attributes)
+    write_board(part, board.names, board.capo, board.standard)
 
 
 def copy_of(root: ET.Element, part: ET.Element, board: Fretboard, note: ET.Element) -> ET.Element | None:
