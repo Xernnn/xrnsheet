@@ -1756,6 +1756,24 @@ def test_a_part_is_made_another_instrument_and_named_in_one_edit(client, ready_s
         assert client.post(f"{url}/parts", json={"action": "change"} | wrong).status_code == 422, wrong
 
 
+def test_a_part_whose_list_entry_is_missing_still_opens_and_its_change_is_refused(client):
+    """A score whose <part id> matches no <score-part> opened before parts could be changed, and then gave a 500."""
+    score_id = "b" * 32
+    folder = server.JOB_DIR / score_id
+    folder.mkdir()
+    server.write_status(folder, "ready")
+    root = parsed(note() + note("D"))
+    root.find("part-list/score-part").set("id", "P9")  # The part says P1, its entry P9.
+    server.edit.ensure_note_ids(root)
+    server.save_version(folder, root)
+    url = f"/api/scores/{score_id}"
+    opened = client.get(url)
+    assert opened.status_code == 200 and opened.json()["sounds"] == [""]
+    for body in ({"index": 0, "name": "violin"}, {"index": 0, "label": "Violin I"}):
+        assert client.post(f"{url}/parts", json={"action": "change"} | body).status_code == 422, body
+    assert client.get(url).json()["canUndo"] is False  # Nothing was saved.
+
+
 def test_an_instrument_changed_at_concert_pitch_keeps_its_page_as_written(client):
     score_id = blank(client, clef="treble")
     url = f"/api/scores/{score_id}"
