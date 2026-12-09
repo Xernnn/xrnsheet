@@ -287,12 +287,14 @@ page:
 - a staff the instrument has more of, a piano's left hand, is added empty; one it has fewer of goes
   if nothing is written on it, and otherwise the change is refused;
 - tablature is drawn again under an instrument that has it, and an instrument strung otherwise
-  drops the strings, frets, tuning and capo;
+  drops the strings, frets, tuning and capo; a tablature-only instrument makes the part one TAB
+  staff, as a new one is, its notes keeping their strings;
 - unlike the other edits, it's made to the score as written even while it's shown at concert
   pitch, so a clarinet keeps the page and sounds a tone lower.
 
 `GET /api/scores/{id}` lists each part's MusicXML sound in `sounds` (`"strings.violin"`, or `""` for
-a read sheet's part and a plain staff), and each entry of `GET /api/instruments` has its `"sound"`, so
+a read sheet's part, a plain staff and a part with no `<score-part>` of its own, which can't be
+changed or named: 422), and each entry of `GET /api/instruments` has its `"sound"`, so
 the page can tell which instrument a part is whatever it's named.
 
 ## Playback
