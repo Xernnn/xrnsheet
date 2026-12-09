@@ -998,8 +998,17 @@ MIDI_KEPT = {"midi-channel", "volume", "pan", "elevation"}
 MOST_PART_NAME = 100
 
 
-def entry_of(root: ET.Element, part: ET.Element) -> ET.Element:
-    return next(entry for entry in root.findall("part-list/score-part") if entry.get("id") == part.get("id"))
+def entry_of(root: ET.Element, part: ET.Element) -> ET.Element | None:
+    """Return a part's entry in the part list. A score from elsewhere may have none for it: it still opens."""
+    return next((entry for entry in root.findall("part-list/score-part") if entry.get("id") == part.get("id")), None)
+
+
+def own_entry(root: ET.Element, part: ET.Element) -> ET.Element:
+    """Return a part's entry in the part list, for an edit to it, which is refused if there's none."""
+    entry = entry_of(root, part)
+    if entry is None:
+        raise EditError("This part is missing from the score's list of instruments.")
+    return entry
 
 
 def pitched_clefs(instrument: Instrument) -> tuple[str, ...]:
@@ -1122,6 +1131,7 @@ def replace_instrument(root: ET.Element, index: int, name: str) -> None:
         raise EditError("That isn't an instrument this app knows.")
     instrument = INSTRUMENTS[name]
     part = parts[index]
+    entry = own_entry(root, part)
     clefs = pitched_clefs(instrument)
     staves = part_staves(root)[index]
     if len(clefs) < staves:
@@ -1143,7 +1153,6 @@ def replace_instrument(root: ET.Element, index: int, name: str) -> None:
     for note in part.iter("note"):
         for found in note.findall("instrument"):
             note.remove(found)  # Named the instrument the part had.
-    entry = entry_of(root, part)
     old_midi = entry.find("midi-instrument")
     for child in [child for child in entry if child.tag in ENTRY_INSTRUMENT]:
         entry.remove(child)
@@ -1166,7 +1175,7 @@ def rename_part(root: ET.Element, index: int, name: str) -> None:
     name = " ".join(name.split())
     if len(name) > MOST_PART_NAME:
         raise EditError(f"A name has at most {MOST_PART_NAME} letters.")
-    entry = entry_of(root, parts[index])
+    entry = own_entry(root, parts[index])
     for found in entry.findall("part-name-display"):
         entry.remove(found)  # It would show the old name in its place.
     found = entry.find("part-name")
@@ -1182,7 +1191,8 @@ def part_names(root: ET.Element) -> list[str]:
 
 def part_sounds(root: ET.Element) -> list[str]:
     """Return the sound MusicXML names for each part, which says which of this app's instruments it is. A read sheet's has none."""
-    return [entry_of(root, part).findtext("score-instrument/instrument-sound") or "" for part in root.findall("part")]
+    entries = [entry_of(root, part) for part in root.findall("part")]
+    return ["" if entry is None else entry.findtext("score-instrument/instrument-sound") or "" for entry in entries]
 
 
 def part_staves(root: ET.Element) -> list[int]:
