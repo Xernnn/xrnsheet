@@ -947,6 +947,40 @@ def test_tablature_on_its_own_taken_away_is_a_standard_staff_keeping_its_strings
     assert string_and_fret(root, note) == (2, 5)
 
 
+def test_a_part_changed_to_tablature_on_its_own_is_one_tab_staff_as_a_new_one_is():
+    """It came out a standard staff with linked tablature under it, which the page then read back as "Guitar"."""
+    root = guitar(measures=2, name="guitar")
+    note = write(root, 64)[0]
+    fretted.choose_string(root, note, 2)
+    synced(root)
+    fretted.change_instrument(root, 0, "guitar-tab-only")
+    synced(root)
+    part = root.find("part")
+    new = structure.blank_score(clef="guitar-tab-only", measures=2).find("part")
+    assert structure.part_staves(root) == [1] and fretted.tab_staves(part) == ["1"] == fretted.tab_staves(new)
+    assert [clef.findtext("sign") for clef in part.iter("clef")] == ["TAB"]
+    assert board(root).describe() == fretted.boards(structure.blank_score(clef="guitar-tab-only", measures=2))[0].describe()
+    assert kept_place(root, note) == (2, 5), "its notes are the music, each on the string it had"
+    assert structure.check_measures(root) == []
+
+    two = guitar(measures=2)  # A guitar with tablature linked under its staff.
+    linked = write(two, 67)[0]
+    fretted.change_instrument(two, 0, "guitar-tab-only")
+    synced(two)
+    assert structure.part_staves(two) == [1] and fretted.tab_staves(two.find("part")) == ["1"]
+    assert kept_place(two, linked) == (1, 3)
+
+    bass = structure.blank_score(clef="bass-guitar", measures=1)
+    edit.ensure_note_ids(bass)
+    fretted.change_instrument(bass, 0, "bass-guitar-tab-only")
+    synced(bass)
+    assert structure.part_staves(bass) == [1] and board(bass).count == 4 and fretted.tab_staves(bass.find("part")) == ["1"]
+
+    fretted.change_instrument(root, 0, "guitar")  # And back: a standard staff.
+    synced(root)
+    assert fretted.tab_staves(root.find("part")) == [] and structure.part_staves(root) == [1]
+
+
 def test_tablature_on_its_own_is_offered_for_a_guitar_and_a_bass():
     listed = {item["id"]: item["label"] for item in structure.instrument_list()}
     assert listed["guitar-tab-only"] == "Guitar, tablature only" and listed["bass-guitar-tab-only"] == "Bass Guitar, tablature only"
