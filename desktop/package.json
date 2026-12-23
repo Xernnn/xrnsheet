@@ -20,7 +20,10 @@
   },
   "overrides": {
     "app-builder-lib": {
-      "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.1",
+      "plist": "^5.0.1",
+      "semver": "^7.8.6",
+      "tar": "^8.0.2"
     }
   },
   "build": {

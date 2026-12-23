@@ -1,7 +1,7 @@
 homr==0.7.0
 onnxruntime  # Runs the readers trained here, exported to ONNX, as homr's own are.
 music21
-verovio
+verovio<6.5  # 6.5 left out Leland, the music font the scores are drawn in
 opencv-python-headless
 numpy
 rapidocr
