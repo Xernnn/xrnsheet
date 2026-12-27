@@ -28,6 +28,8 @@ python3 tools/fetch_models.py             # download the trained readers into mo
 
 Without mise, `python3.14 -m venv --clear .venv` does the same on the system's 3.14. mise keeps the venv on its `3.14` link, so a patch release of 3.14 doesn't break it; no mise config names it, though, so `mise prune` would remove it. Make `.venv` again the same way after a `mise prune`, a move to another minor version, or a change to `requirements.lock`, with the desktop app closed. It takes under 1 GB.
 
+A score's title, words and chord symbols are set in Edwin or C059 when one is installed (C059 is in `gsfonts` on Arch), as in these screenshots, and otherwise in the system's Times.
+
 `requirements.txt` names what xrnsheet uses; `requirements.lock` is `pip freeze` of a `.venv` it's known to work with. PyTorch isn't in either: the app reads every page on the CPU, with its two models exported to ONNX and run in onnxruntime, so reading a page doesn't load it. Only [training](#train-on-a-gpu), reading with a reader that hasn't been exported yet, `bench/real_page.py` and the tests of those need it, and `requirements-train.txt` adds it for them.
 
 The trained models go in `models/`: the `.pt` that training writes, and the `.onnx` exported from it that the app reads. They're files of a [release](https://github.com/Xernnn/xrnsheet/releases/tag/models-2026-11-17), not of git; `models/models.json` names them with their SHA-256, `tools/fetch_models.py` checks each, and `--onnx` fetches only what the app needs. To make your own, see [Train the chord reader](#train-the-chord-reader) and [Train the note reader](#train-the-note-reader).
@@ -123,7 +125,7 @@ A score read from a photo or PDF also has the original sheet beside it, or acros
 
 <img src="docs/screenshots/original.png" alt="A lead sheet read from a simulated phone photo of Stephen Foster's Jeanie with the Light Brown Hair. The photo is across the top under Original sheet, with Mark as checked, and a green box round each chord the reader found. The G7 in bar 8 is chosen: its box on the photo is blue, and in the score below it's open to change, with Save and Remove">
 
-*A sheet read from a photo: each chord the reader found boxed on the original, and the chosen one open to change.*
+*A sheet read from a photo: each chord the reader found boxed on the original, and the chosen one open to change. The notes here were read with `--notes own`.*
 
 **The inspector** shows what's selected, and everything that can be done to it:
 
@@ -172,7 +174,7 @@ F8 shows or hides the inspector on the selection, F7 on the score. On a narrow w
 - **Hear** everything, one part alone, or one hand of a piano: its upper staff is the right hand and its lower the left, and a note drawn on the other staff is that staff's hand's.
 - **Wait for** a part or one hand: Play then stops at each of those notes until you've played them, on a MIDI keyboard or on the instrument below, and the rest of the music plays along in time between them. The notes it's waiting for are purple on the page and outlined on the instrument, and a wrong note is named. A chord can be played in any order, and notes played a little early count. Each note you play is timed against the moment the music reached it, and marked on the page: green on time, magenta early, red late, and faded if it was let go before half its length, which a MIDI keyboard's key coming up, or the instrument below let go, says. The last note's timing and the counts so far are beside what it's waiting for, and stay there when it stops.
 
-<img src="docs/screenshots/practice.png" alt="Practice mode with Mozart's String Quartet in D, K. 155, Violin I chosen. The practice bar has the loop's A and B with Loop on, speed 75%, Count in, Step up, Metronome, Hear Everything and Wait for Violin I alone, and under it Play A5, On time, 2 on time, 2 early, 2 late, 1 let go early. Orange flags mark the loop over bars 4 and 5. The notes played so far are green, magenta and red, the one awaited is purple, and the violin's fingerboard below outlines it, third finger on the E string">
+<img src="docs/screenshots/practice.png" alt="Practice mode with Mozart's String Quartet in D, K. 155, Violin I chosen. The practice bar has the loop's A and B with Loop on, speed 75%, Count in, Step up, Metronome, Hear Everything, Wait for Violin I alone and Play A5, and under it On time, 2 on time, 2 early, 2 late, 1 let go early. Orange flags mark the loop over bars 4 and 5. The notes played so far are green, magenta and red, the one awaited is purple, and the violin's fingerboard below outlines it, third finger on the E string">
 
 *Practice waiting for Violin I: notes played on the fingerboard marked on time, early or late, and the next one outlined.*
 
