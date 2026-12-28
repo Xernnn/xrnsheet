@@ -31,8 +31,6 @@ from typing import Annotated
 from urllib.parse import quote, urlsplit
 
 import uvicorn
-import cv2
-import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -44,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from chords import corrections
 from chords.fonts import ROOT
 from chords.reading import FETCH_MODELS, has_model
-from pipeline import align, concert, diagrams, edit, fretted, layout, marks, mixer, structure, technique, transpose
+from pipeline import concert, diagrams, edit, fretted, layout, marks, mixer, structure, technique, transpose
 from pipeline.engrave import VIEWS, export_pdf, glyph_script, page_size, render_pages, system_starts
 from pipeline.merge import merge_pages
 from pipeline.midi_file import midi_bytes
@@ -782,10 +780,18 @@ async def create_score(file: Annotated[list[UploadFile], File()]) -> dict:
     return await run_in_threadpool(keep_sheet, names, suffixes, sent)
 
 
+def opens_as_photo(data: bytes) -> bool:
+    """Whether the reader will be able to open this photo, rather than fail on it minutes from now."""
+    import cv2  # Here, as only a photo needs them, and they take longer to load than the rest of the server.
+    import numpy as np
+
+    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is not None
+
+
 def keep_sheet(names: list[str], suffixes: list[str], sent: list[bytes]) -> dict:
     """Keep a photo, several, or a PDF as a sheet to read, and put it in the line to be read."""
     for name, suffix, data in zip(names, suffixes, sent):
-        if suffix != ".pdf" and cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is None:
+        if suffix != ".pdf" and not opens_as_photo(data):
             raise HTTPException(415, f"{name} couldn't be opened as an image." if len(sent) > 1 else "That file couldn't be opened as an image.")
     score_id = uuid.uuid4().hex
     folder = JOB_DIR / score_id
@@ -1269,6 +1275,8 @@ def get_source_layout(score_id: str, number: int) -> dict:
     are numbered as the score was read, as chords.json numbers them, which bars added or deleted since
     don't change. A page read before they were kept has none.
     """
+    from pipeline import align  # Here, as only this needs numpy (see opens_as_photo).
+
     folder = job_folder(score_id)
     pages = source_pages(folder)
     kept = folder / "recognized" / f"page_{number:03d}" / LAYOUT_FILE

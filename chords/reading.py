@@ -12,17 +12,22 @@ readers aren't kept in git but as files of a release, so a fresh checkout has ne
 `python3 tools/fetch_models.py` downloads them (models/models.json says which).
 
 The batching and decoding here are also what chords/model.py uses in training, so the two ways of
-running a reader can't drift apart. Nothing here imports PyTorch unless it has to.
+running a reader can't drift apart. Nothing here imports PyTorch unless it has to, nor numpy, as the
+app's server only asks whether a reader is there.
 """
+
+from __future__ import annotations
 
 import importlib
 import sys
 from collections.abc import Callable
 from pathlib import Path
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from chords.vocab import ALPHABET
+
+if TYPE_CHECKING:
+    import numpy as np
 
 FETCH_MODELS = "python3 tools/fetch_models.py"
 
@@ -32,11 +37,13 @@ CHARACTER_INDEX = {character: index for index, character in enumerate(CHARACTERS
 
 # A network's run: images stacked by to_arrays in, log probabilities shaped (batch, slices, classes)
 # and each image's slice count out.
-Network = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
+Network = Callable[["np.ndarray", "np.ndarray"], tuple["np.ndarray", "np.ndarray"]]
 
 
 def to_arrays(images: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """Stack images of different widths, padding the right side with white."""
+    import numpy as np
+
     widths = np.array([image.shape[1] for image in images], dtype=np.int64)
     longest = int(widths.max())
     pixels = np.full((len(images), 1, images[0].shape[0], longest), 255, dtype=np.uint8)
@@ -47,6 +54,8 @@ def to_arrays(images: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
 
 def best_per_slice(log_probabilities: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The likeliest class at each slice, and how likely it is."""
+    import numpy as np
+
     probabilities = np.exp(log_probabilities)
     return probabilities.max(axis=2), probabilities.argmax(axis=2)
 

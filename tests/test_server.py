@@ -4,6 +4,8 @@ import json
 import os
 import re
 import signal
+import subprocess
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -1204,7 +1206,7 @@ def test_photos_sent_together_are_read_as_the_pages_of_one_score(client, monkeyp
     assert until(lambda: client.get(f"/api/scores/{score_id}").json()["status"] == "ready") and len(seen) == 3, "Try again reads every page"
 
 
-@pytest.mark.parametrize(("name", "slow"), [("song.musicxml", (server, "open_score_file")), ("page.png", (server.cv2, "imdecode"))], ids=["musicxml", "photo"])
+@pytest.mark.parametrize(("name", "slow"), [("song.musicxml", (server, "open_score_file")), ("page.png", (server, "opens_as_photo"))], ids=["musicxml", "photo"])
 def test_opening_a_file_holds_up_no_other_request(client, monkeypatch, name, slow):
     """A file was opened on the server's one event loop: a large MusicXML engraved twice, or a photo
     decoded, before anything else was answered, as the library's polls or an edit in another window."""
@@ -1227,6 +1229,19 @@ def test_opening_a_file_holds_up_no_other_request(client, monkeypatch, name, slo
         release.set()
         assert opening.result().status_code == 200
     assert answered == 200 and waited < 5, waited
+
+
+def in_a_server_of_its_own(code: str, *arguments: str) -> str:
+    """Run this in a new Python, as other tests here have loaded what a server just started hasn't."""
+    result = subprocess.run([sys.executable, "-c", code, *arguments], cwd=server.ROOT, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr[-3000:]
+    return result.stdout.strip()
+
+
+def test_the_server_starts_without_what_only_reading_a_photo_needs():
+    """OpenCV and numpy took longer to load than all the rest, and 28 MB, to write a score that has no photo."""
+    loaded = "import sys, app.server; print([name for name in ('cv2', 'numpy', 'torch', 'onnxruntime', 'PIL') if name in sys.modules])"
+    assert in_a_server_of_its_own(loaded) == "[]"
 
 
 @pytest.mark.parametrize("names", [("page.png", "piece.pdf"), ("page.png", "song.musicxml"), ("a.pdf", "b.pdf")])
