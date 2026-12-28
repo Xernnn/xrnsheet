@@ -2066,6 +2066,18 @@ def test_the_pdf_is_printed_from_the_drawing_on_the_page(client, monkeypatch):
     assert drawn == [], "the pages were just drawn, so they aren't drawn again"
 
 
+def test_opening_a_score_again_writes_nothing(client, monkeypatch):
+    score_id = blank(client, measures=2)
+    client.get(f"/api/scores/{score_id}")
+    wrote = []
+    write_whole = server.write_whole
+    monkeypatch.setattr(server, "write_whole", lambda path, text: wrote.append(path.name) or write_whole(path, text))
+    client.get(f"/api/scores/{score_id}")
+    assert wrote == []
+    write(client, score_id, first_id(client, score_id), "C")
+    assert wrote == ["version_0001.musicxml"], "an edit that moves no line writes only the score"
+
+
 def line_starts(data):
     """The measure each drawn line starts with, as the page has them."""
     return [re.search(r'<g id="([^"]+)" class="measure', system).group(1) for page in data["pages"] for system in re.split(r'<g [^>]*class="system"', page)[1:]]

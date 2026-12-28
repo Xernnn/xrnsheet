@@ -952,7 +952,10 @@ def laid_out(folder: Path, shown: ET.Element, text: str, view: str) -> list[str]
         first = min(order.get(start, len(order)) for start in forced)
         pages = list(drawn_pages(text, view, tuple(start for start in starts if order[start] < first)))
     if view != "horizontal":
-        write_whole(folder / LINES_FILE, json.dumps(kept_lines(folder) | {view: {"asked": lines_asked_for(shown), "starts": system_starts(pages)[1:]}}))
+        kept = kept_lines(folder)
+        drawn = {"asked": lines_asked_for(shown), "starts": system_starts(pages)[1:]}
+        if kept.get(view) != drawn:  # Most edits leave the lines where they were.
+            write_whole(folder / LINES_FILE, json.dumps(kept | {view: drawn}))
     return pages
 
 
