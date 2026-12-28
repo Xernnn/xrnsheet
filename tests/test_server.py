@@ -71,6 +71,16 @@ def test_a_score_opens_with_its_chords_and_pages(client, ready_score):
     assert data["status"] == "ready" and data["chords"][0]["text"] == "Dm7" and "<svg" in data["pages"][0]
 
 
+def test_each_bar_is_read_only_a_few_times_to_show_a_score(client, ready_score, monkeypatch):
+    """Every edit answers with the whole score, so what each bar costs is what a long score waits for."""
+    read = []
+    timeline = rhythm.Timeline
+    monkeypatch.setattr(rhythm, "Timeline", lambda: read.append(1) or timeline())
+    data = client.get(f"/api/scores/{ready_score}").json()
+    assert data["barChecks"] == [] and len(data["pages"]) == 1
+    assert len(read) == 3, "for the bars that don't add up, where the notes are, and how each is played"
+
+
 def test_edit_and_undo_round_trip(client, ready_score):
     url = f"/api/scores/{ready_score}"
     assert client.post(f"{url}/chords/0", json={"text": "Bb7"}).json()["chords"][0]["text"] == "Bb7"
