@@ -521,9 +521,10 @@ def render_pages(musicxml: str, view: str = "page") -> list[str]:
         drawn = ET.fromstring(prepared)
         space = layout.space * 100  # A staff space, in the hundredths of a millimetre a page is drawn in.
         chords = diagrams.Drawing.of(drawn)
+        marks = decorate.Marks.of(drawn)
         pages = []
         for page in range(1, toolkit.getPageCount() + 1):
-            svg = diagrams.draw(decorate.decorate(replace_private_glyphs(toolkit.renderToSVG(page)), drawn, space), chords, space)
+            svg = diagrams.draw(decorate.decorate(replace_private_glyphs(toolkit.renderToSVG(page)), marks, space), chords, space)
             pages.append(keep_spaces(size_header(set_text_font(svg), layout.space, lifted)))
         return pages
 
