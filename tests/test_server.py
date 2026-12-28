@@ -217,6 +217,16 @@ def test_the_library_reads_a_score_only_when_it_has_changed(client, monkeypatch)
     assert titles()[second] == "Footprints"
 
 
+def test_the_library_reads_a_scores_title_and_not_its_music(client, monkeypatch):
+    blank(client, title="Blue Bossa", composer="Kenny Dorham", measures=200)
+    bars = []
+    title_of = server.structure.title_of
+    monkeypatch.setattr(server.structure, "title_of", lambda root: bars.append(len(list(root.iter("measure")))) or title_of(root))
+    listed = client.get("/api/scores").json()[0]
+    assert (listed["title"], listed["composer"]) == ("Blue Bossa", "Kenny Dorham")
+    assert len(bars) == 1 and bars[0] < 200, "it stops where the music starts, or a little past, as files are read in pieces"
+
+
 def test_a_missing_source_page_is_not_found(client, ready_score):
     assert client.get(f"/api/scores/{ready_score}/source/7.jpg").status_code == 404
 

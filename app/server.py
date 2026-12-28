@@ -1096,6 +1096,18 @@ def list_instruments() -> list[dict]:
     return structure.instrument_list()
 
 
+def heading_of(path: Path) -> ET.Element:
+    """Read what a score's file says before its music: its title, who wrote it and what's printed on its
+    first page. The library shows only those, and the music is nearly all of the file."""
+    with open(path, "rb") as file:
+        reading = ET.iterparse(file, ("start",))
+        _, root = next(reading)
+        for _, element in reading:
+            if element.tag == "part":
+                break
+    return root
+
+
 # Each score's title and composer as the library last read them, by its folder, with the version
 # they were read from: its name, when it was written and its size.
 listed_titles: dict[Path, tuple[tuple[str, int, int], dict]] = {}
@@ -1114,7 +1126,7 @@ def listed_title(folder: Path) -> dict:
         key = (latest.name, found.st_mtime_ns, found.st_size)
         kept = listed_titles.get(folder)
         if kept is None or kept[0] != key:
-            kept = (key, structure.title_of(ET.parse(latest).getroot()))
+            kept = (key, structure.title_of(heading_of(latest)))
             listed_titles[folder] = kept
     return kept[1]
 
