@@ -12,7 +12,7 @@ from helpers import note, parsed, rest
 
 from pipeline import edit, engrave, fretted, marks, rhythm, structure, transpose
 from pipeline.midi_file import channel_of, midi_bytes, variable_length
-from pipeline.musicxml import read_score_file, to_text
+from pipeline.musicxml import UnreadableScore, read_score_file, to_text
 from pipeline.playback import play_order, playback
 from pipeline.rhythm import EditError, Tuplet, contexts, read_measure
 
@@ -617,6 +617,54 @@ def test_a_compressed_file_is_measured_by_what_unpacks_not_by_what_it_claims(mon
     with pytest.raises(ValueError):
         read_score_file(lying, ".mxl")
     assert read and all(0 < n <= 1001 for n in read)  # Never asked to unpack more than the limit.
+
+
+def with_number(tag: str, text: str, attribute: str | None = None) -> bytes:
+    """A bar with one of each number this app counts by, one of them changed."""
+    root = ET.fromstring("""<score-partwise><part-list><score-part id="P1"><part-name>x</part-name></score-part></part-list><part id="P1"><measure number="1">
+      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>1</staves><clef><sign>G</sign><line>2</line></clef>
+        <staff-details><staff-lines>5</staff-lines><staff-tuning line="1"><tuning-step>E</tuning-step><tuning-alter>0</tuning-alter><tuning-octave>2</tuning-octave></staff-tuning></staff-details></attributes>
+      <direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>c. 120</per-minute></metronome></direction-type><offset>0</offset></direction>
+      <harmony><root><root-step>C</root-step></root><kind>major</kind><frame><frame-strings>6</frame-strings><frame-frets>4</frame-frets><frame-note><string>1</string><fret>3</fret></frame-note></frame></harmony>
+      <note><pitch><step>C</step><alter>0</alter><octave>4</octave></pitch><duration>2</duration></note>
+      <note><rest><display-step>B</display-step><display-octave>4</display-octave></rest><duration>2</duration></note>
+      <barline location="right"><repeat direction="backward" times="2"/></barline></measure></part></score-partwise>""")
+    if attribute:
+        root.find(f".//{tag}").set(attribute, text)
+    else:
+        root.find(f".//{tag}").text = text
+    return ET.tostring(root)
+
+
+@pytest.mark.parametrize(("tag", "text", "attribute"), [
+    ("divisions", "1000000000", None), ("divisions", "0", None),
+    ("staves", "1000000000", None), ("staves", "0", None), ("staves", "-5", None),
+    ("staff-lines", "1000000000", None), ("tuning-alter", "1000000000", None), ("frame-strings", "1000000000", None), ("fret", "1000000000", None),
+    ("duration", "1000000000", None), ("duration", "1e1000000", None), ("offset", "-1000000000", None),
+    ("alter", "1e999", None), ("beats", "9" * 400, None), ("display-octave", "x", None),
+    ("per-minute", "1e999", None), ("per-minute", "1e-999", None), ("per-minute", "9" * 400, None),
+    ("repeat", "1000000000", "times"),
+], ids=lambda value: str(value)[:12])
+def test_a_score_with_an_impossible_number_is_refused_before_anything_counts_by_it(tag, text, attribute):
+    """One number in an opened file could take all the memory, never finish, or stop the whole server."""
+    with pytest.raises(UnreadableScore, match="impossible number"):
+        read_score_file(with_number(tag, text, attribute), ".musicxml")
+
+
+@pytest.mark.parametrize(("tag", "text"), [("divisions", "10080"), ("per-minute", "c. 120"), ("per-minute", "132.5"), ("beats", "3+2"), ("alter", "-0.5"), ("alter", ""), ("duration", "4000"), ("staff-lines", "1"), ("offset", "-2")])
+def test_a_score_with_an_unusual_number_opens(tag, text):
+    assert read_score_file(with_number(tag, text), ".musicxml").find("part") is not None
+
+
+def test_a_damaged_compressed_file_is_refused():
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>')
+    data = bytearray(buffer.getvalue())
+    start = data.index(b"container.xml") + len(b"container.xml")
+    data[start : start + 8] = b"\xff" * 8  # The packed bytes, right after the name.
+    with pytest.raises(UnreadableScore):
+        read_score_file(bytes(data), ".mxl")
 
 
 def test_a_real_chorale_comes_through_note_for_note():

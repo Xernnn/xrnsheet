@@ -828,7 +828,7 @@ def open_score_file(data: bytes, suffix: str) -> dict:
         diagrams.keep_imported(root)  # With its chord diagrams, if it has them.
         playback(root)
         render_pages(to_text(root))
-    except (ValueError, TypeError, AttributeError, ZeroDivisionError) as error:
+    except (ValueError, TypeError, AttributeError, ArithmeticError, LookupError, RecursionError) as error:
         message = str(error) if isinstance(error, UnreadableScore) else "That score couldn't be opened."
         raise HTTPException(415, message) from error
     score_id = uuid.uuid4().hex
