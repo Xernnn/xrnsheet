@@ -1231,6 +1231,17 @@ def test_opening_a_file_holds_up_no_other_request(client, monkeypatch, name, slo
     assert answered == 200 and waited < 5, waited
 
 
+def test_a_file_that_opens_but_cant_be_shown_isnt_kept(client):
+    """It was listed in the library, and every time it was opened the page got a bare error."""
+    root = parsed(note() * 4)
+    ET.SubElement(root.find("part/measure/attributes"), "staves").text = "2"
+    ET.SubElement(root.find("part/measure/note"), "staff").text = "x"  # As a note of the first staff's, drawn on another.
+    text = to_text(root)
+    response = client.post("/api/scores", files={"file": ("song.musicxml", io.BytesIO(text.encode()))})
+    assert response.status_code == 415 and response.json()["detail"] == "That score couldn't be opened."
+    assert client.get("/api/scores").json() == [] and list(server.JOB_DIR.iterdir()) == []
+
+
 def in_a_server_of_its_own(code: str, *arguments: str) -> str:
     """Run this in a new Python, as other tests here have loaded what a server just started hasn't."""
     result = subprocess.run([sys.executable, "-c", code, *arguments], cwd=server.ROOT, capture_output=True, text=True, timeout=120)

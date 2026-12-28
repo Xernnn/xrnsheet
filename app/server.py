@@ -815,7 +815,13 @@ def keep_sheet(names: list[str], suffixes: list[str], sent: list[bytes]) -> dict
 
 
 def open_score_file(data: bytes, suffix: str) -> dict:
-    """Open a score written elsewhere. It's kept like one written here, with no photo behind it."""
+    """Open a score written elsewhere. It's kept like one written here, with no photo behind it.
+
+    It's put in its folder and shown once, as the page will ask for it, before it's listed: a file can
+    open and draw, and still hold something the rest of the page can't be told.
+    """
+    score_id = uuid.uuid4().hex
+    folder = JOB_DIR / score_id
     try:
         root = read_score_file(data, suffix)
         technique.keep_cross_staff(root)  # A note drawn on the other staff stays in its own staff's voice.
@@ -827,17 +833,16 @@ def open_score_file(data: bytes, suffix: str) -> dict:
         layout.keep_imported(root)  # On the page its file sets out, as MuseScore opens it.
         diagrams.keep_imported(root)  # With its chord diagrams, if it has them.
         playback(root)
-        render_pages(to_text(root))
+        folder.mkdir(parents=True)
+        text = save_version(folder, root)
+        if (levels := mixer.read_from_score(root)) is not None:
+            save_mixer(folder, levels, root)  # A file's instruments keep the volume and pan it gave them.
+        describe(folder, {}, text)
     except (ValueError, TypeError, AttributeError, ArithmeticError, LookupError, RecursionError) as error:
+        shutil.rmtree(folder, ignore_errors=True)
         message = str(error) if isinstance(error, UnreadableScore) else "That score couldn't be opened."
         raise HTTPException(415, message) from error
-    score_id = uuid.uuid4().hex
-    folder = JOB_DIR / score_id
-    folder.mkdir(parents=True)
-    save_version(folder, root)
     write_whole(folder / OPENED_FILE, json.dumps({"type": suffix}))  # So the library can say where it came from.
-    if (levels := mixer.read_from_score(root)) is not None:
-        save_mixer(folder, levels, root)  # A file's instruments keep the volume and pan it gave them.
     write_status(folder, "ready")
     return {"id": score_id}
 
