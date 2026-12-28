@@ -1244,6 +1244,30 @@ def test_the_server_starts_without_what_only_reading_a_photo_needs():
     assert in_a_server_of_its_own(loaded) == "[]"
 
 
+def test_a_small_file_of_a_huge_picture_is_refused(tmp_path):
+    """20,000 by 20,000 white dots fit in a file of 50 KB, and once opened took 400 MB, or 1.7 GB at the most OpenCV allows."""
+    send = """if True:
+        import struct, sys, zlib
+        from pathlib import Path
+        from app import server
+
+        def picture(side):
+            packed = zlib.compress((b"\\0" + b"\\xff" * (side // 8)) * side)
+            chunks = [(b"IHDR", struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)), (b"IDAT", packed), (b"IEND", b"")]
+            return b"\\x89PNG\\r\\n\\x1a\\n" + b"".join(struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data)) for kind, data in chunks)
+
+        server.JOB_DIR = Path(sys.argv[1])
+        server.queue_reading = lambda folder, upload: None
+        for side in (400, 20000, 40000):
+            try:
+                server.keep_sheet(["page.png"], [".png"], [picture(side)])
+                print("kept", end=" ")
+            except server.HTTPException as error:
+                print(error.status_code, end=" ")
+    """
+    assert in_a_server_of_its_own(send, str(tmp_path)) == "kept 415 415"
+
+
 @pytest.mark.parametrize("names", [("page.png", "piece.pdf"), ("page.png", "song.musicxml"), ("a.pdf", "b.pdf")])
 def test_only_photos_are_read_together(client, names):
     files = [("file", (name, io.BytesIO(photo()))) for name in names]

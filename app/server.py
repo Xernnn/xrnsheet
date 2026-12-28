@@ -66,6 +66,11 @@ FORM_BYTES = 64 * 1024  # What an upload wraps its file in: the file's name and 
 TOO_LARGE = "That file is too large. The limit is 40 MB."
 TOO_MUCH = "That's too much to open at once. The limit is 40 MB a file, and 160 MB in all."
 MAX_PDF_PAGES = 40
+# A file of 1 MB can hold a picture of a thousand million pixels, which takes 1.7 GB to open, and OpenCV
+# stops only above that. The largest photo a phone takes has 200 million. OpenCV looks at this when it's
+# loaded, here or in the process that reads a page.
+MOST_PIXELS = 250_000_000
+os.environ["OPENCV_IO_MAX_IMAGE_PIXELS"] = str(MOST_PIXELS)
 # A PDF page is drawn at 250 dots an inch, but no larger than this on its longest side: a page can
 # say it's 200 inches across, which would take gigabytes. At 250 dots an inch, A3 is about 4,100.
 LONGEST_PDF_PAGE = 5000
@@ -785,7 +790,10 @@ def opens_as_photo(data: bytes) -> bool:
     import cv2  # Here, as only a photo needs them, and they take longer to load than the rest of the server.
     import numpy as np
 
-    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is not None
+    try:
+        return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is not None
+    except cv2.error:  # An empty file, or one with more than MOST_PIXELS.
+        return False
 
 
 def keep_sheet(names: list[str], suffixes: list[str], sent: list[bytes]) -> dict:
