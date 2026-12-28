@@ -70,8 +70,8 @@ def test_a_score_keeps_its_view_which_is_not_an_edit(client, monkeypatch):
     assert data["view"] == "horizontal" and data["canUndo"] is False and len(data["pageSizes"]) == len(data["pages"]) == 1
     assert client.get(f"/api/scores/{score_id}").json()["view"] == "horizontal"
     assert client.post(f"/api/scores/{score_id}/view", json={"view": "sideways"}).status_code == 422
-    views = []
-    real = engrave.render_pages
-    monkeypatch.setattr(engrave, "render_pages", lambda text, *more, view="page", **rest: (views.append(view), real(text, *more, view=view, **rest))[1])
+    printed = []
+    real = server.export_pdf
+    monkeypatch.setattr(server, "export_pdf", lambda pages, path: printed.extend(pages) or real(pages, path))
     assert client.get(f"/api/scores/{score_id}/score.pdf").content[:5] == b"%PDF-"
-    assert views == ["page"], "printed as pages whatever the view"
+    assert [engrave.page_size(page) for page in printed] == [[210, 297]], "printed as pages whatever the view"

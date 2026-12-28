@@ -18,7 +18,7 @@ from PIL import Image
 from reading_stand_in import write_stand_in
 
 from app import server
-from pipeline import rhythm
+from pipeline import engrave, rhythm
 from pipeline.musicxml import to_text
 
 
@@ -1947,7 +1947,7 @@ def test_a_pdf_being_sent_isnt_written_over_by_the_next(client, ready_score, mon
     and rewrote the file the first was being read from, and the first came out cut short."""
     while_writing = []
 
-    def drawn_as_rsvg_convert_draws(musicxml: str, out_path: Path) -> None:
+    def drawn_as_rsvg_convert_draws(pages: tuple[str, ...], out_path: Path) -> None:
         with open(out_path, "wb") as file:  # It writes its output from the first byte, as it goes.
             file.write(b"%PDF-1.7 the first pages")
             file.flush()
@@ -2042,6 +2042,28 @@ def test_a_drawing_just_made_is_kept_for_the_next_time_it_is_asked_for(client):
     after = server.drawn_pages.cache_info()
     assert after.hits - before.hits == 2 and after.misses == before.misses
     assert client.get(f"/api/scores/{score_id}").json()["pages"] != written["pages"], "the drawing undone to is the earlier one"
+
+
+def test_an_edit_reads_the_score_it_saved_once_to_describe_and_once_to_draw(client, monkeypatch):
+    """Reading a long score's file takes a tenth of a second, and an edit once did it four times over."""
+    score_id = blank(client, measures=2)
+    cursor = write(client, score_id, first_id(client, score_id), "C")["cursor"]
+    read = []
+    fromstring = ET.fromstring
+    monkeypatch.setattr(ET, "fromstring", lambda text: read.append(text) or fromstring(text))
+    write(client, score_id, cursor, "D")
+    assert len(read) == 2
+
+
+def test_the_pdf_is_printed_from_the_drawing_on_the_page(client, monkeypatch):
+    score_id = blank(client, measures=2)
+    client.get(f"/api/scores/{score_id}")
+    write(client, score_id, first_id(client, score_id), "C")
+    drawn = []
+    page_layout = engrave.page_layout
+    monkeypatch.setattr(engrave, "page_layout", lambda root: drawn.append(root) or page_layout(root))
+    assert client.get(f"/api/scores/{score_id}/score.pdf").content.startswith(b"%PDF")
+    assert drawn == [], "the pages were just drawn, so they aren't drawn again"
 
 
 def line_starts(data):

@@ -45,7 +45,7 @@ from chords import corrections
 from chords.fonts import ROOT
 from chords.reading import FETCH_MODELS, has_model
 from pipeline import align, concert, diagrams, edit, fretted, layout, marks, mixer, structure, technique, transpose
-from pipeline.engrave import VIEWS, export_pdf, glyph_script, keep_lines, page_size, render_pages, system_starts
+from pipeline.engrave import VIEWS, export_pdf, glyph_script, page_size, render_pages, system_starts
 from pipeline.merge import merge_pages
 from pipeline.midi_file import midi_bytes
 from pipeline.musicxml import UnreadableScore, read_measures, read_score_file, to_text
@@ -894,14 +894,14 @@ def view_of(folder: Path) -> str:
 
 
 @functools.lru_cache(maxsize=DRAWINGS_KEPT)
-def drawn_pages(musicxml: str, view: str) -> tuple[str, ...]:
+def drawn_pages(musicxml: str, view: str, starts: tuple[str, ...] = ()) -> tuple[str, ...]:
     """Draw a score's pages, keeping the last few drawings made.
 
     Opening a score again, undoing and redoing, switching a view back, and the library's picture of
     the score being edited each ask for a drawing that has just been made, and drawing takes longer
     than everything else an edit does put together.
     """
-    return tuple(render_pages(musicxml, view=view))
+    return tuple(render_pages(musicxml, view, starts))
 
 
 LINES_FILE = "lines.json"
@@ -922,23 +922,15 @@ def kept_lines(folder: Path) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def remembered_starts(folder: Path, shown: ET.Element, view: str) -> list[str]:
+def remembered_starts(folder: Path, shown: ET.Element, view: str) -> tuple[str, ...]:
     """The measures the lines started with when the score was last drawn this way, if they still count."""
     if view == "horizontal" or structure.bars_per_line(shown):
-        return []
+        return ()
     memory = kept_lines(folder).get(view)
     if not isinstance(memory, dict) or memory.get("asked") != lines_asked_for(shown):
-        return []
+        return ()
     there = {measure.get("id") for measure in shown.find("part").findall("measure")}
-    return [start for start in memory.get("starts", []) if start in there]
-
-
-def with_lines(text: str, starts: list[str]) -> str:
-    if not starts:
-        return text
-    kept = ET.fromstring(text)
-    keep_lines(kept, starts)
-    return to_text(kept)
+    return tuple(start for start in memory.get("starts", []) if start in there)
 
 
 def laid_out(folder: Path, shown: ET.Element, text: str, view: str) -> list[str]:
@@ -952,13 +944,13 @@ def laid_out(folder: Path, shown: ET.Element, text: str, view: str) -> list[str]
     it was last drawn, so it's no edit to undo.
     """
     starts = remembered_starts(folder, shown, view)
-    pages = list(drawn_pages(with_lines(text, starts), view))
+    pages = list(drawn_pages(text, view, starts))
     forced = [start for start in system_starts(pages)[1:] if start not in starts] if starts else []
     if forced:
         # A measure no longer fits its line: the lines from there on are laid out afresh.
         order = {measure.get("id"): index for index, measure in enumerate(shown.find("part").findall("measure"))}
         first = min(order.get(start, len(order)) for start in forced)
-        pages = list(drawn_pages(with_lines(text, [start for start in starts if order[start] < first]), view))
+        pages = list(drawn_pages(text, view, tuple(start for start in starts if order[start] < first)))
     if view != "horizontal":
         write_whole(folder / LINES_FILE, json.dumps(kept_lines(folder) | {view: {"asked": lines_asked_for(shown), "starts": system_starts(pages)[1:]}}))
     return pages
@@ -1872,7 +1864,7 @@ def download_pdf(score_id: str, part: int | None = None) -> FileResponse:
     # asked for while the first was still being sent emptied the file the first was sent from.
     drawing = path.with_name(f".{name}.{uuid.uuid4().hex}")
     try:
-        export_pdf(with_lines(to_text(shown), remembered_starts(folder, shown, "page") if part is None else []), drawing)
+        export_pdf(drawn_pages(to_text(shown), "page", remembered_starts(folder, shown, "page") if part is None else ()), drawing)
         os.replace(drawing, path)
     finally:
         drawing.unlink(missing_ok=True)
@@ -1896,7 +1888,7 @@ def get_thumbnail(score_id: str) -> FileResponse:
             for old in folder.glob("thumbnail_*.svg"):
                 old.unlink(missing_ok=True)
             shown = concert.shown(ET.parse(saved[-1]).getroot())
-            write_whole(path, drawn_pages(with_lines(to_text(shown), remembered_starts(folder, shown, "page")), "page")[0])
+            write_whole(path, drawn_pages(to_text(shown), "page", remembered_starts(folder, shown, "page"))[0])
     return FileResponse(path, media_type="image/svg+xml")
 
 

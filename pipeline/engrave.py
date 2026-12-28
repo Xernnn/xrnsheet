@@ -235,7 +235,7 @@ def system_starts(pages: list[str]) -> list[str]:
     return found
 
 
-def keep_lines(root: ET.Element, starts: list[str]) -> None:
+def keep_lines(root: ET.Element, starts: tuple[str, ...]) -> None:
     """Start a line at each of these measures, as the page last drew them, besides those asked for.
 
     The breaks are only for drawing: they're never saved. A line that no longer holds its measures
@@ -470,20 +470,22 @@ def page_size(svg: str) -> list[float]:
     return [int(found.group(1)) / 100, int(found.group(2)) / 100] if found else [210.0, 297.0]
 
 
-def render_pages(musicxml: str, view: str = "page") -> list[str]:
+def render_pages(musicxml: str, view: str = "page", starts: tuple[str, ...] = ()) -> list[str]:
     """Draw a score's pages, or in a continuous view one long system across or one long page down.
 
     MuseScore's continuous views leave out its frames, so the horizontal one has no title. The
-    vertical one is a single page as long as the music, which keeps its title at the top.
+    vertical one is a single page as long as the music, which keeps its title at the top. A line
+    starts at each measure in `starts` (see keep_lines).
     """
     if view not in VIEWS:
         raise ValueError(f"Unknown view {view}")
     has_title = "<credit" in musicxml and view != "horizontal"
     score = ET.fromstring(musicxml)
+    keep_lines(score, starts)
     layout = page_layout(score)
     room = diagrams.ROOM * 2 if diagrams.shown(score) else 0  # Half staff spaces above each system for its chord diagrams.
     unit = layout.space * 10 / 2  # Half a staff space, in tenths of a millimetre, which is how Verovio counts.
-    prepared = prepare_for_drawing(score)  # Changes score, which isn't read again below.
+    prepared = prepare_for_drawing(score)  # Changes score to what's drawn, which the marks below go by.
     header_margin = 2 + room + (frame_height(layout.space) - ONE_LINE_OF_TEXT) / (unit * 10)
     lifted = max(header_margin - MOST_HEADER_MARGIN, 0) * unit * 10
     with RENDER_LOCK:
@@ -518,10 +520,9 @@ def render_pages(musicxml: str, view: str = "page") -> list[str]:
             raise UnreadableScore("Could not read this MusicXML")
         if "<sign>TAB</sign>" in prepared:
             closer_tablature(toolkit, max(round(layout.staves * 2) - TAB_NEARER, 0))
-        drawn = ET.fromstring(prepared)
         space = layout.space * 100  # A staff space, in the hundredths of a millimetre a page is drawn in.
-        chords = diagrams.Drawing.of(drawn)
-        marks = decorate.Marks.of(drawn)
+        chords = diagrams.Drawing.of(score)
+        marks = decorate.Marks.of(score)
         pages = []
         for page in range(1, toolkit.getPageCount() + 1):
             svg = diagrams.draw(decorate.decorate(replace_private_glyphs(toolkit.renderToSVG(page)), marks, space), chords, space)
@@ -529,11 +530,11 @@ def render_pages(musicxml: str, view: str = "page") -> list[str]:
         return pages
 
 
-def export_pdf(musicxml: str, out_path: Path) -> None:
+def export_pdf(pages: tuple[str, ...], out_path: Path) -> None:
     with tempfile.TemporaryDirectory() as folder:
-        pages = []
-        for number, svg in enumerate(render_pages(musicxml)):
+        files = []
+        for number, svg in enumerate(pages):
             page = Path(folder) / f"page{number:03d}.svg"
             page.write_text(svg, encoding="utf-8")
-            pages.append(str(page))
-        subprocess.run(["rsvg-convert", "-f", "pdf", "-o", str(out_path), *pages], check=True)
+            files.append(str(page))
+        subprocess.run(["rsvg-convert", "-f", "pdf", "-o", str(out_path), *files], check=True)
