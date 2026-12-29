@@ -4,6 +4,8 @@ import json
 import os
 import re
 import signal
+import subprocess
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -18,7 +20,7 @@ from PIL import Image
 from reading_stand_in import write_stand_in
 
 from app import server
-from pipeline import rhythm
+from pipeline import engrave, rhythm
 from pipeline.musicxml import to_text
 
 
@@ -69,6 +71,16 @@ def test_a_corrupt_image_is_refused_at_upload(client):
 def test_a_score_opens_with_its_chords_and_pages(client, ready_score):
     data = client.get(f"/api/scores/{ready_score}").json()
     assert data["status"] == "ready" and data["chords"][0]["text"] == "Dm7" and "<svg" in data["pages"][0]
+
+
+def test_each_bar_is_read_only_a_few_times_to_show_a_score(client, ready_score, monkeypatch):
+    """Every edit answers with the whole score, so what each bar costs is what a long score waits for."""
+    read = []
+    timeline = rhythm.Timeline
+    monkeypatch.setattr(rhythm, "Timeline", lambda: read.append(1) or timeline())
+    data = client.get(f"/api/scores/{ready_score}").json()
+    assert data["barChecks"] == [] and len(data["pages"]) == 1
+    assert len(read) == 3, "for the bars that don't add up, where the notes are, and how each is played"
 
 
 def test_edit_and_undo_round_trip(client, ready_score):
@@ -203,6 +215,16 @@ def test_the_library_reads_a_score_only_when_it_has_changed(client, monkeypatch)
     client.post(f"/api/scores/{second}/undo")
     client.post(f"/api/scores/{second}/title", json={"title": "Footprints"})  # The same version number as the one undone.
     assert titles()[second] == "Footprints"
+
+
+def test_the_library_reads_a_scores_title_and_not_its_music(client, monkeypatch):
+    blank(client, title="Blue Bossa", composer="Kenny Dorham", measures=200)
+    bars = []
+    title_of = server.structure.title_of
+    monkeypatch.setattr(server.structure, "title_of", lambda root: bars.append(len(list(root.iter("measure")))) or title_of(root))
+    listed = client.get("/api/scores").json()[0]
+    assert (listed["title"], listed["composer"]) == ("Blue Bossa", "Kenny Dorham")
+    assert len(bars) == 1 and bars[0] < 200, "it stops where the music starts, or a little past, as files are read in pieces"
 
 
 def test_a_missing_source_page_is_not_found(client, ready_score):
@@ -1194,7 +1216,7 @@ def test_photos_sent_together_are_read_as_the_pages_of_one_score(client, monkeyp
     assert until(lambda: client.get(f"/api/scores/{score_id}").json()["status"] == "ready") and len(seen) == 3, "Try again reads every page"
 
 
-@pytest.mark.parametrize(("name", "slow"), [("song.musicxml", (server, "open_score_file")), ("page.png", (server.cv2, "imdecode"))], ids=["musicxml", "photo"])
+@pytest.mark.parametrize(("name", "slow"), [("song.musicxml", (server, "open_score_file")), ("page.png", (server, "opens_as_photo"))], ids=["musicxml", "photo"])
 def test_opening_a_file_holds_up_no_other_request(client, monkeypatch, name, slow):
     """A file was opened on the server's one event loop: a large MusicXML engraved twice, or a photo
     decoded, before anything else was answered, as the library's polls or an edit in another window."""
@@ -1217,6 +1239,54 @@ def test_opening_a_file_holds_up_no_other_request(client, monkeypatch, name, slo
         release.set()
         assert opening.result().status_code == 200
     assert answered == 200 and waited < 5, waited
+
+
+def test_a_file_that_opens_but_cant_be_shown_isnt_kept(client):
+    """It was listed in the library, and every time it was opened the page got a bare error."""
+    root = parsed(note() * 4)
+    ET.SubElement(root.find("part/measure/attributes"), "staves").text = "2"
+    ET.SubElement(root.find("part/measure/note"), "staff").text = "x"  # As a note of the first staff's, drawn on another.
+    text = to_text(root)
+    response = client.post("/api/scores", files={"file": ("song.musicxml", io.BytesIO(text.encode()))})
+    assert response.status_code == 415 and response.json()["detail"] == "That score couldn't be opened."
+    assert client.get("/api/scores").json() == [] and list(server.JOB_DIR.iterdir()) == []
+
+
+def in_a_server_of_its_own(code: str, *arguments: str) -> str:
+    """Run this in a new Python, as other tests here have loaded what a server just started hasn't."""
+    result = subprocess.run([sys.executable, "-c", code, *arguments], cwd=server.ROOT, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr[-3000:]
+    return result.stdout.strip()
+
+
+def test_the_server_starts_without_what_only_reading_a_photo_needs():
+    """OpenCV and numpy took longer to load than all the rest, and 28 MB, to write a score that has no photo."""
+    loaded = "import sys, app.server; print([name for name in ('cv2', 'numpy', 'torch', 'onnxruntime', 'PIL') if name in sys.modules])"
+    assert in_a_server_of_its_own(loaded) == "[]"
+
+
+def test_a_small_file_of_a_huge_picture_is_refused(tmp_path):
+    """20,000 by 20,000 white dots fit in a file of 50 KB, and once opened took 400 MB, or 1.7 GB at the most OpenCV allows."""
+    send = """if True:
+        import struct, sys, zlib
+        from pathlib import Path
+        from app import server
+
+        def picture(side):
+            packed = zlib.compress((b"\\0" + b"\\xff" * (side // 8)) * side)
+            chunks = [(b"IHDR", struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)), (b"IDAT", packed), (b"IEND", b"")]
+            return b"\\x89PNG\\r\\n\\x1a\\n" + b"".join(struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data)) for kind, data in chunks)
+
+        server.JOB_DIR = Path(sys.argv[1])
+        server.queue_reading = lambda folder, upload: None
+        for side in (400, 20000, 40000):
+            try:
+                server.keep_sheet(["page.png"], [".png"], [picture(side)])
+                print("kept", end=" ")
+            except server.HTTPException as error:
+                print(error.status_code, end=" ")
+    """
+    assert in_a_server_of_its_own(send, str(tmp_path)) == "kept 415 415"
 
 
 @pytest.mark.parametrize("names", [("page.png", "piece.pdf"), ("page.png", "song.musicxml"), ("a.pdf", "b.pdf")])
@@ -1937,7 +2007,7 @@ def test_a_pdf_being_sent_isnt_written_over_by_the_next(client, ready_score, mon
     and rewrote the file the first was being read from, and the first came out cut short."""
     while_writing = []
 
-    def drawn_as_rsvg_convert_draws(musicxml: str, out_path: Path) -> None:
+    def drawn_as_rsvg_convert_draws(pages: tuple[str, ...], out_path: Path) -> None:
         with open(out_path, "wb") as file:  # It writes its output from the first byte, as it goes.
             file.write(b"%PDF-1.7 the first pages")
             file.flush()
@@ -2032,6 +2102,40 @@ def test_a_drawing_just_made_is_kept_for_the_next_time_it_is_asked_for(client):
     after = server.drawn_pages.cache_info()
     assert after.hits - before.hits == 2 and after.misses == before.misses
     assert client.get(f"/api/scores/{score_id}").json()["pages"] != written["pages"], "the drawing undone to is the earlier one"
+
+
+def test_an_edit_reads_the_score_it_saved_once_to_describe_and_once_to_draw(client, monkeypatch):
+    """Reading a long score's file takes a tenth of a second, and an edit once did it four times over."""
+    score_id = blank(client, measures=2)
+    cursor = write(client, score_id, first_id(client, score_id), "C")["cursor"]
+    read = []
+    fromstring = ET.fromstring
+    monkeypatch.setattr(ET, "fromstring", lambda text: read.append(text) or fromstring(text))
+    write(client, score_id, cursor, "D")
+    assert len(read) == 2
+
+
+def test_the_pdf_is_printed_from_the_drawing_on_the_page(client, monkeypatch):
+    score_id = blank(client, measures=2)
+    client.get(f"/api/scores/{score_id}")
+    write(client, score_id, first_id(client, score_id), "C")
+    drawn = []
+    page_layout = engrave.page_layout
+    monkeypatch.setattr(engrave, "page_layout", lambda root: drawn.append(root) or page_layout(root))
+    assert client.get(f"/api/scores/{score_id}/score.pdf").content.startswith(b"%PDF")
+    assert drawn == [], "the pages were just drawn, so they aren't drawn again"
+
+
+def test_opening_a_score_again_writes_nothing(client, monkeypatch):
+    score_id = blank(client, measures=2)
+    client.get(f"/api/scores/{score_id}")
+    wrote = []
+    write_whole = server.write_whole
+    monkeypatch.setattr(server, "write_whole", lambda path, text: wrote.append(path.name) or write_whole(path, text))
+    client.get(f"/api/scores/{score_id}")
+    assert wrote == []
+    write(client, score_id, first_id(client, score_id), "C")
+    assert wrote == ["version_0001.musicxml"], "an edit that moves no line writes only the score"
 
 
 def line_starts(data):

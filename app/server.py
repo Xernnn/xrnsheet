@@ -31,8 +31,6 @@ from typing import Annotated
 from urllib.parse import quote, urlsplit
 
 import uvicorn
-import cv2
-import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -44,8 +42,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from chords import corrections
 from chords.fonts import ROOT
 from chords.reading import FETCH_MODELS, has_model
-from pipeline import align, concert, diagrams, edit, fretted, layout, marks, mixer, structure, technique, transpose
-from pipeline.engrave import VIEWS, export_pdf, glyph_script, keep_lines, page_size, render_pages, system_starts
+from pipeline import concert, diagrams, edit, fretted, layout, marks, mixer, structure, technique, transpose
+from pipeline.engrave import VIEWS, export_pdf, glyph_script, page_size, render_pages, system_starts
 from pipeline.merge import merge_pages
 from pipeline.midi_file import midi_bytes
 from pipeline.musicxml import UnreadableScore, read_measures, read_score_file, to_text
@@ -68,6 +66,11 @@ FORM_BYTES = 64 * 1024  # What an upload wraps its file in: the file's name and 
 TOO_LARGE = "That file is too large. The limit is 40 MB."
 TOO_MUCH = "That's too much to open at once. The limit is 40 MB a file, and 160 MB in all."
 MAX_PDF_PAGES = 40
+# A file of 1 MB can hold a picture of a thousand million pixels, which takes 1.7 GB to open, and OpenCV
+# stops only above that. The largest photo a phone takes has 200 million. OpenCV looks at this when it's
+# loaded, here or in the process that reads a page.
+MOST_PIXELS = 250_000_000
+os.environ["OPENCV_IO_MAX_IMAGE_PIXELS"] = str(MOST_PIXELS)
 # A PDF page is drawn at 250 dots an inch, but no larger than this on its longest side: a page can
 # say it's 200 inches across, which would take gigabytes. At 250 dots an inch, A3 is about 4,100.
 LONGEST_PDF_PAGE = 5000
@@ -782,10 +785,21 @@ async def create_score(file: Annotated[list[UploadFile], File()]) -> dict:
     return await run_in_threadpool(keep_sheet, names, suffixes, sent)
 
 
+def opens_as_photo(data: bytes) -> bool:
+    """Whether the reader will be able to open this photo, rather than fail on it minutes from now."""
+    import cv2  # Here, as only a photo needs them, and they take longer to load than the rest of the server.
+    import numpy as np
+
+    try:
+        return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is not None
+    except cv2.error:  # An empty file, or one with more than MOST_PIXELS.
+        return False
+
+
 def keep_sheet(names: list[str], suffixes: list[str], sent: list[bytes]) -> dict:
     """Keep a photo, several, or a PDF as a sheet to read, and put it in the line to be read."""
     for name, suffix, data in zip(names, suffixes, sent):
-        if suffix != ".pdf" and cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) is None:
+        if suffix != ".pdf" and not opens_as_photo(data):
             raise HTTPException(415, f"{name} couldn't be opened as an image." if len(sent) > 1 else "That file couldn't be opened as an image.")
     score_id = uuid.uuid4().hex
     folder = JOB_DIR / score_id
@@ -801,7 +815,13 @@ def keep_sheet(names: list[str], suffixes: list[str], sent: list[bytes]) -> dict
 
 
 def open_score_file(data: bytes, suffix: str) -> dict:
-    """Open a score written elsewhere. It's kept like one written here, with no photo behind it."""
+    """Open a score written elsewhere. It's kept like one written here, with no photo behind it.
+
+    It's put in its folder and shown once, as the page will ask for it, before it's listed: a file can
+    open and draw, and still hold something the rest of the page can't be told.
+    """
+    score_id = uuid.uuid4().hex
+    folder = JOB_DIR / score_id
     try:
         root = read_score_file(data, suffix)
         technique.keep_cross_staff(root)  # A note drawn on the other staff stays in its own staff's voice.
@@ -813,17 +833,16 @@ def open_score_file(data: bytes, suffix: str) -> dict:
         layout.keep_imported(root)  # On the page its file sets out, as MuseScore opens it.
         diagrams.keep_imported(root)  # With its chord diagrams, if it has them.
         playback(root)
-        render_pages(to_text(root))
-    except (ValueError, TypeError, AttributeError, ZeroDivisionError) as error:
+        folder.mkdir(parents=True)
+        text = save_version(folder, root)
+        if (levels := mixer.read_from_score(root)) is not None:
+            save_mixer(folder, levels, root)  # A file's instruments keep the volume and pan it gave them.
+        describe(folder, {}, text)
+    except (ValueError, TypeError, AttributeError, ArithmeticError, LookupError, RecursionError) as error:
+        shutil.rmtree(folder, ignore_errors=True)
         message = str(error) if isinstance(error, UnreadableScore) else "That score couldn't be opened."
         raise HTTPException(415, message) from error
-    score_id = uuid.uuid4().hex
-    folder = JOB_DIR / score_id
-    folder.mkdir(parents=True)
-    save_version(folder, root)
     write_whole(folder / OPENED_FILE, json.dumps({"type": suffix}))  # So the library can say where it came from.
-    if (levels := mixer.read_from_score(root)) is not None:
-        save_mixer(folder, levels, root)  # A file's instruments keep the volume and pan it gave them.
     write_status(folder, "ready")
     return {"id": score_id}
 
@@ -894,14 +913,14 @@ def view_of(folder: Path) -> str:
 
 
 @functools.lru_cache(maxsize=DRAWINGS_KEPT)
-def drawn_pages(musicxml: str, view: str) -> tuple[str, ...]:
+def drawn_pages(musicxml: str, view: str, starts: tuple[str, ...] = ()) -> tuple[str, ...]:
     """Draw a score's pages, keeping the last few drawings made.
 
     Opening a score again, undoing and redoing, switching a view back, and the library's picture of
     the score being edited each ask for a drawing that has just been made, and drawing takes longer
     than everything else an edit does put together.
     """
-    return tuple(render_pages(musicxml, view=view))
+    return tuple(render_pages(musicxml, view, starts))
 
 
 LINES_FILE = "lines.json"
@@ -922,23 +941,15 @@ def kept_lines(folder: Path) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def remembered_starts(folder: Path, shown: ET.Element, view: str) -> list[str]:
+def remembered_starts(folder: Path, shown: ET.Element, view: str) -> tuple[str, ...]:
     """The measures the lines started with when the score was last drawn this way, if they still count."""
     if view == "horizontal" or structure.bars_per_line(shown):
-        return []
+        return ()
     memory = kept_lines(folder).get(view)
     if not isinstance(memory, dict) or memory.get("asked") != lines_asked_for(shown):
-        return []
+        return ()
     there = {measure.get("id") for measure in shown.find("part").findall("measure")}
-    return [start for start in memory.get("starts", []) if start in there]
-
-
-def with_lines(text: str, starts: list[str]) -> str:
-    if not starts:
-        return text
-    kept = ET.fromstring(text)
-    keep_lines(kept, starts)
-    return to_text(kept)
+    return tuple(start for start in memory.get("starts", []) if start in there)
 
 
 def laid_out(folder: Path, shown: ET.Element, text: str, view: str) -> list[str]:
@@ -952,15 +963,18 @@ def laid_out(folder: Path, shown: ET.Element, text: str, view: str) -> list[str]
     it was last drawn, so it's no edit to undo.
     """
     starts = remembered_starts(folder, shown, view)
-    pages = list(drawn_pages(with_lines(text, starts), view))
+    pages = list(drawn_pages(text, view, starts))
     forced = [start for start in system_starts(pages)[1:] if start not in starts] if starts else []
     if forced:
         # A measure no longer fits its line: the lines from there on are laid out afresh.
         order = {measure.get("id"): index for index, measure in enumerate(shown.find("part").findall("measure"))}
         first = min(order.get(start, len(order)) for start in forced)
-        pages = list(drawn_pages(with_lines(text, [start for start in starts if order[start] < first]), view))
+        pages = list(drawn_pages(text, view, tuple(start for start in starts if order[start] < first)))
     if view != "horizontal":
-        write_whole(folder / LINES_FILE, json.dumps(kept_lines(folder) | {view: {"asked": lines_asked_for(shown), "starts": system_starts(pages)[1:]}}))
+        kept = kept_lines(folder)
+        drawn = {"asked": lines_asked_for(shown), "starts": system_starts(pages)[1:]}
+        if kept.get(view) != drawn:  # Most edits leave the lines where they were.
+            write_whole(folder / LINES_FILE, json.dumps(kept | {view: drawn}))
     return pages
 
 
@@ -1082,6 +1096,18 @@ def list_instruments() -> list[dict]:
     return structure.instrument_list()
 
 
+def heading_of(path: Path) -> ET.Element:
+    """Read what a score's file says before its music: its title, who wrote it and what's printed on its
+    first page. The library shows only those, and the music is nearly all of the file."""
+    with open(path, "rb") as file:
+        reading = ET.iterparse(file, ("start",))
+        _, root = next(reading)
+        for _, element in reading:
+            if element.tag == "part":
+                break
+    return root
+
+
 # Each score's title and composer as the library last read them, by its folder, with the version
 # they were read from: its name, when it was written and its size.
 listed_titles: dict[Path, tuple[tuple[str, int, int], dict]] = {}
@@ -1100,7 +1126,7 @@ def listed_title(folder: Path) -> dict:
         key = (latest.name, found.st_mtime_ns, found.st_size)
         kept = listed_titles.get(folder)
         if kept is None or kept[0] != key:
-            kept = (key, structure.title_of(ET.parse(latest).getroot()))
+            kept = (key, structure.title_of(heading_of(latest)))
             listed_titles[folder] = kept
     return kept[1]
 
@@ -1274,6 +1300,8 @@ def get_source_layout(score_id: str, number: int) -> dict:
     are numbered as the score was read, as chords.json numbers them, which bars added or deleted since
     don't change. A page read before they were kept has none.
     """
+    from pipeline import align  # Here, as only this needs numpy (see opens_as_photo).
+
     folder = job_folder(score_id)
     pages = source_pages(folder)
     kept = folder / "recognized" / f"page_{number:03d}" / LAYOUT_FILE
@@ -1872,7 +1900,7 @@ def download_pdf(score_id: str, part: int | None = None) -> FileResponse:
     # asked for while the first was still being sent emptied the file the first was sent from.
     drawing = path.with_name(f".{name}.{uuid.uuid4().hex}")
     try:
-        export_pdf(with_lines(to_text(shown), remembered_starts(folder, shown, "page") if part is None else []), drawing)
+        export_pdf(drawn_pages(to_text(shown), "page", remembered_starts(folder, shown, "page") if part is None else ()), drawing)
         os.replace(drawing, path)
     finally:
         drawing.unlink(missing_ok=True)
@@ -1896,7 +1924,7 @@ def get_thumbnail(score_id: str) -> FileResponse:
             for old in folder.glob("thumbnail_*.svg"):
                 old.unlink(missing_ok=True)
             shown = concert.shown(ET.parse(saved[-1]).getroot())
-            write_whole(path, drawn_pages(with_lines(to_text(shown), remembered_starts(folder, shown, "page")), "page")[0])
+            write_whole(path, drawn_pages(to_text(shown), "page", remembered_starts(folder, shown, "page"))[0])
     return FileResponse(path, media_type="image/svg+xml")
 
 

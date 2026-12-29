@@ -858,6 +858,8 @@ class OctaveLine:
 
 def octave_lines(part: ET.Element) -> list[OctaveLine]:
     """Read a part's octave lines. One left open runs to the end of the part."""
+    if next(part.iter("octave-shift"), None) is None:
+        return []  # Most parts have none, and each bar is read whole to find when a line begins.
     found: list[OctaveLine] = []
     opened: dict[tuple[str, str], tuple[tuple[int, Fraction], int]] = {}
     end = (len(part.findall("measure")), Fraction(0))

@@ -8,6 +8,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -56,6 +57,27 @@ MOST_UNPACKED_BYTES = 64 * 1024 * 1024  # A small compressed file can unpack to 
 PAGE_BREAKS = re.compile("[\x0b\x0c]")
 NOT_XML = re.compile("[\x00-\x08\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
+# The least and most each number in a score can be. No music comes near these, but a staff of a thousand
+# million lines, or as many staves, took all the memory there is, and Verovio stops the whole server at a
+# few of them. What isn't a number at all is left to whoever reads it.
+NUMBERS = {
+    "divisions": (1, 1_000_000),
+    "staves": (1, 50),
+    "staff-lines": (0, 50),
+    **dict.fromkeys(("frame-strings", "frame-frets", "string"), (0, 50)),
+    **dict.fromkeys(("fret", "first-fret", "capo"), (0, 100)),
+    **dict.fromkeys(("alter", "root-alter", "bass-alter", "degree-alter", "tuning-alter"), (-100, 100)),
+    **dict.fromkeys(("octave", "tuning-octave", "display-octave", "octave-change", "clef-octave-change"), (-100, 100)),
+    **dict.fromkeys(("chromatic", "diatonic", "fifths", "line"), (-1000, 1000)),
+    **dict.fromkeys(("beats", "beat-type", "actual-notes", "normal-notes"), (0, 1000)),
+}
+LENGTHS = ("duration", "offset")
+LONGEST = 10_000  # Quarter notes one note, rest or move back can last: a bar of free time may be written as one.
+MOST_REPEATS = 100
+MOST_TEMPO = 100_000
+TEMPO_NUMBER = re.compile(r"[\d.]+")  # A tempo is text, such as "c. 120".
+STRANGE_TEMPO = re.compile(r"\d[eE][-+]?\d|[\d.]{20}")  # Verovio stops the server at one too small to hold as well.
+
 
 class UnreadableScore(ValueError):
     """A score file this app can't open, with the reason to give the person who chose it."""
@@ -98,6 +120,35 @@ def unpacked(archive: zipfile.ZipFile, name: str) -> bytes:
     return data
 
 
+def is_absurd(text: str | None, least: float, most: float, if_no_number: bool = False) -> bool:
+    try:
+        return not least <= float(text or 0) <= most
+    except ValueError:
+        return if_no_number
+
+
+def check_numbers(root: ET.Element) -> None:
+    """Refuse a score with a number no music has, before anything is counted out or drawn by it."""
+    divisions = 1.0
+    for element in root.iter():
+        tag = element.tag
+        if tag in NUMBERS:
+            absurd = is_absurd(element.text, *NUMBERS[tag], if_no_number=tag == "display-octave")  # Verovio stops the server at one.
+            if tag == "divisions" and not absurd:
+                divisions = float(element.text or 1)
+        elif tag in LENGTHS:
+            absurd = is_absurd(element.text, -LONGEST * divisions, LONGEST * divisions)
+        elif tag == "repeat":
+            absurd = is_absurd(element.get("times"), 0, MOST_REPEATS)
+        elif tag == "per-minute":
+            tempo = element.text or ""
+            absurd = bool(STRANGE_TEMPO.search(tempo)) or any(is_absurd(number, 0, MOST_TEMPO) for number in TEMPO_NUMBER.findall(tempo))
+        else:
+            continue
+        if absurd:
+            raise UnreadableScore("That score has an impossible number in it.")
+
+
 def read_score_file(data: bytes, suffix: str) -> ET.Element:
     """Read a MusicXML file someone opened, raising ValueError if it isn't one this app can edit."""
     try:
@@ -107,10 +158,12 @@ def read_score_file(data: bytes, suffix: str) -> ET.Element:
                 name = next(item.get("full-path") for item in container.iter("rootfile"))
                 data = unpacked(archive, name)
         root = ET.fromstring(data)
-    except (ET.ParseError, zipfile.BadZipFile, KeyError, StopIteration) as error:
+    except (ET.ParseError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, LookupError, StopIteration) as error:
+        # Not XML, or not a zip file, or one that's damaged, locked with a password or without a score in it.
         raise UnreadableScore("That file couldn't be read as MusicXML.") from error
     if root.tag != "score-partwise" or root.find("part") is None:
         raise UnreadableScore("Only MusicXML scores written part by part can be opened.")
+    check_numbers(root)
     return root
 
 

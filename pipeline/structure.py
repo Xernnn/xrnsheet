@@ -554,21 +554,19 @@ def check_measures(root: ET.Element) -> list[dict]:
     found: dict[int, dict] = {}
     for part in root.findall("part"):
         known = list(contexts(part))
-        filled = [max((line_end(line) for line in read_measure(item.measure, item.divisions).lines.values()), default=Fraction(0)) for item in known]
-        for context in known:
-            timeline = read_measure(context.measure, context.divisions)
-            ends = [line_end(line) for line in timeline.lines.values()]
-            if not ends:
+        timelines = [read_measure(item.measure, item.divisions) for item in known]
+        filled = [max((line_end(line) for line in timeline.lines.values()), default=Fraction(0)) for timeline in timelines]
+        for context, timeline in zip(known, timelines):
+            if not timeline.lines:
                 continue
             problem = None
             # Printed editions split a bar across a repeat or a line, as bars "4" and "4a".
             split = any(0 <= other < len(known) and filled[other] + filled[context.index] == context.length for other in (context.index - 1, context.index + 1))
-            if max(ends) > context.length:
+            if filled[context.index] > context.length:
                 problem = "long"
-            elif max(ends) < context.length and not context.is_pickup and context.index > 0 and not split:
+            elif filled[context.index] < context.length and not context.is_pickup and context.index > 0 and not split:
                 is_last = context.index == len(known) - 1
-                first = read_measure(known[0].measure, known[0].divisions)
-                started_short = max((line_end(line) for line in first.lines.values()), default=known[0].length) < known[0].length
+                started_short = bool(timelines[0].lines) and filled[0] < known[0].length
                 problem = None if is_last and started_short else "short"
             if problem is not None:
                 first = timeline.events()[0].notes[0]

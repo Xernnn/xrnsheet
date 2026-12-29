@@ -21,12 +21,9 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
-import cv2
-
 from chords.fonts import ROOT
 from chords.reading import CHARACTER_INDEX  # Not from chords.model, which would load PyTorch for this.
 from pipeline import edit
-from pipeline.chord_boxes import crop
 from pipeline.structure import surviving_bars
 from pipeline.transpose import is_transposed
 
@@ -126,6 +123,10 @@ def sheet_digest(folder: Path) -> str:
 
 def export(job_dir: Path = JOB_DIR, out_dir: Path = OUT_DIR) -> Counter:
     """Rebuild the corrections folder, and return counts of what went into it."""
+    import cv2  # Here, as the app's server only takes sheets out of the folder, and would load it at every start.
+
+    from pipeline.chord_boxes import crop
+
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)

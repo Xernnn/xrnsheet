@@ -8,7 +8,7 @@ import pytest
 from helpers import note, score
 
 from chords.vocab import Chord
-from pipeline import edit, engrave, marks, structure
+from pipeline import decorate, edit, engrave, marks, structure
 from pipeline.engrave import add_beams, drop_spelled_degrees, render_pages, replace_private_glyphs
 from pipeline.musicxml import harmony_element, to_text
 
@@ -127,3 +127,17 @@ def test_spaces_inside_a_tempo_mark_are_kept_when_printed():
     svg = render_pages(to_text(root))[0]
     tempo = svg[svg.index('class="tempo"'):]
     assert tempo[:tempo.index("</text>")].count('xml:space="preserve"') == 1
+
+
+def test_a_scores_marks_are_read_once_however_many_pages_it_fills(monkeypatch):
+    read = []
+    notes_by_id = decorate.notes_by_id
+    monkeypatch.setattr(decorate, "notes_by_id", lambda part: read.append(part) or notes_by_id(part))
+
+    def pages_and_reads(bars):
+        read.clear()
+        return len(render_pages(score(*[eighth() * 8] * bars))), len(read)
+
+    (one_page, few), (more_pages, many) = pages_and_reads(4), pages_and_reads(120)
+    assert one_page == 1 and more_pages > 1
+    assert few == many

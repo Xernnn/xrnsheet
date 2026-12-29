@@ -26,10 +26,12 @@ each note. A slide or glissando keeps its own id, and its copy on the tablature 
 
 import re
 import xml.etree.ElementTree as ET
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
 from html import escape
 
-from pipeline.fretted import Fretboard, boards, tab_staves
-from pipeline.marks import BEND_NAMES
+from pipeline.fretted import boards, tab_staves
+from pipeline.marks import BEND_NAMES, JOINS, ON_NOTES
 from pipeline.rhythm import NOTE_PAIRS, TAB_COPY
 from pipeline.technique import BOWED, family_of, harmonic_kind
 
@@ -173,10 +175,6 @@ def prepare(root: ET.Element) -> None:
                         add_joint(last_copy, tag, "stop", number)
 
 
-def boards_of(root: ET.Element, part: ET.Element) -> Fretboard | None:
-    return boards(root)[root.findall("part").index(part)]
-
-
 def group_end(svg: str, start: int) -> int:
     """Return where the <g> opening at this point closes, just after its </g>.
 
@@ -199,8 +197,8 @@ def group_end(svg: str, start: int) -> int:
                 return position
 
 
-def tag_fingerings(svg: str, root: ET.Element) -> tuple[str, dict[str, str]]:
-    """Put the score's ids on Verovio's fingerings, bar by bar in the order they're drawn, and say which is which."""
+def fingerings_by_bar(root: ET.Element) -> dict[str, list[ET.Element]]:
+    """List the fingerings each bar draws, by its id, in the order they're drawn."""
     expected: dict[str, list[ET.Element]] = {}
     top = [measure.get("id") for measure in root.find("part").findall("measure")]
     for part in root.findall("part"):
@@ -208,6 +206,11 @@ def tag_fingerings(svg: str, root: ET.Element) -> tuple[str, dict[str, str]]:
             if index < len(top):
                 # A chord diagram's dots can carry fingers too, which Verovio doesn't draw.
                 expected.setdefault(top[index], []).extend(found for note in measure.iter("note") for found in note.iter("fingering"))
+    return expected
+
+
+def tag_fingerings(svg: str, expected: dict[str, list[ET.Element]]) -> tuple[str, dict[str, str]]:
+    """Put the score's ids on Verovio's fingerings, bar by bar in the order they're drawn, and say which is which."""
     starts = [(match.start(), match.group(1)) for match in MEASURE_GROUP.finditer(svg)]
     drawn: dict[str, list[re.Match]] = {}
     for match in FING_GROUP.finditer(svg):
@@ -332,12 +335,12 @@ def say_capo(root: ET.Element) -> None:
         root.set(CAPO_LABELS, str(said))
 
 
-def name_capo(svg: str, root: ET.Element) -> str:
+def name_capo(svg: str, left: int) -> str:
     """Name each "Capo 2" as the app's own words, so the page doesn't take it for one of the score's marks.
 
-    Every guitar with a capo has its own, and they're the first such words drawn.
+    Every guitar with a capo has its own, and they're the first such words drawn: `left` is how many
+    the drawing was given.
     """
-    left = int(root.get(CAPO_LABELS) or 0)
     if not left:
         return svg
 
@@ -355,22 +358,27 @@ REST_GROUP = re.compile(r'<g id="([^"]+)" class="(?:rest|mRest)"')
 STAFF_GROUP = re.compile(r'<g id="[^"]+" class="staff">')
 
 
-def name_tab_rests(svg: str, root: ET.Element) -> str:
-    """Give the rests of tablature on its own the score's ids, as Verovio makes up its own there.
-
-    A click on one, or the cursor on one while entering notes, then finds it as it finds any rest.
-    They're matched in the order each measure draws them, and left as they are where the counts differ.
-    """
+def tab_rests(root: ET.Element) -> list[tuple[int, list[list[str]]]]:
+    """List each tablature staff that's on its own: its place among the score's staves, and the ids of its rests, bar by bar."""
     alone = []
     first = 0
     for part, board in zip(root.findall("part"), boards(root)):
         staves = int(part.findtext("measure/attributes/staves") or 1)
         if board is not None and board.tab and not board.linked:
-            alone.extend((first + int(staff) - 1, part, staff) for staff in board.tab)
+            for staff in board.tab:
+                alone.append((first + int(staff) - 1, [[note.get("id") for note in measure.iter("note") if note.find("rest") is not None and (note.findtext("staff") or "1") == staff and note.get("print-object") != "no" and note.get("id")] for measure in part.findall("measure")]))
         first += staves
+    return alone
+
+
+def name_tab_rests(svg: str, alone: list[tuple[int, list[list[str]]]], bars: dict[str, int]) -> str:
+    """Give the rests of tablature on its own the score's ids, as Verovio makes up its own there.
+
+    A click on one, or the cursor on one while entering notes, then finds it as it finds any rest.
+    They're matched in the order each measure draws them, and left as they are where the counts differ.
+    """
     if not alone:
         return svg
-    bars = {measure.get("id"): index for index, measure in enumerate(root.find("part").findall("measure"))}
     renamed = []
     for match in MEASURE_GROUP.finditer(svg):
         index = bars.get(match.group(1))
@@ -382,14 +390,12 @@ def name_tab_rests(svg: str, root: ET.Element) -> str:
         while (found := STAFF_GROUP.search(svg, position, end)) is not None:
             staves.append((found.start(), group_end(svg, found.start())))
             position = staves[-1][1]
-        for number, part, staff in alone:
-            measures = part.findall("measure")
-            if number >= len(staves) or index >= len(measures):
+        for number, rests in alone:
+            if number >= len(staves) or index >= len(rests):
                 continue
-            wanted = [note.get("id") for note in measures[index].iter("note") if note.find("rest") is not None and (note.findtext("staff") or "1") == staff and note.get("print-object") != "no" and note.get("id")]
             drawn = list(REST_GROUP.finditer(svg, *staves[number]))
-            if len(drawn) == len(wanted):
-                renamed.extend(zip(drawn, wanted))
+            if len(drawn) == len(rests[index]):
+                renamed.extend(zip(drawn, rests[index]))
     for found, note_id in sorted(renamed, key=lambda item: item[0].start(), reverse=True):
         svg = svg[: found.start(1)] + escape(note_id) + svg[found.end(1):]
     return svg
@@ -409,11 +415,8 @@ ARTIC_GROUP = re.compile(r'<g id="[^"]+" class="artic[^"]*"')
 GLYPH = re.compile(r'xlink:href="#(E[0-9A-F]{3})-')
 
 
-def name_joins(svg: str, root: ET.Element) -> str:
+def name_joins(svg: str, starts: set[str]) -> str:
     """Name each slide and glissando, which keep their ids, and their copies between the fret numbers."""
-    from pipeline.marks import JOINS
-
-    starts = {mark.get("id") for note in root.iter("note") for tag in JOINS for mark in note.iterfind(f"notations/{tag}") if mark.get("type") == "start" and mark.get("id")}
     for found in reversed(list(GLISS_GROUP.finditer(svg))):
         mark_id = found.group(1).removesuffix(DRAWN_TAB_JOINT)
         if mark_id in starts:
@@ -421,11 +424,8 @@ def name_joins(svg: str, root: ET.Element) -> str:
     return svg
 
 
-def name_vibratos(svg: str, root: ET.Element) -> str:
-    """Name each vibrato's wavy line, in the order each bar draws them, as Verovio makes up their ids.
-
-    A trill is drawn the same way, so it's counted, and left unnamed.
-    """
+def vibratos_by_bar(root: ET.Element) -> dict[str, list[str | None]]:
+    """List the wavy lines each bar draws, by its id, in the order they're drawn: a vibrato's id, or None for a trill."""
     expected: dict[str, list[str | None]] = {}
     top = [measure.get("id") for measure in root.find("part").findall("measure")]
     for part in root.findall("part"):
@@ -438,7 +438,15 @@ def name_vibratos(svg: str, root: ET.Element) -> str:
                         expected.setdefault(top[index], []).append(None)
                     else:
                         expected.setdefault(top[index], []).extend(mark.get("id") for mark in ornaments.findall("wavy-line") if mark.get("type") == "start")
-    if not any(expected.values()):
+    return expected if any(expected.values()) else {}
+
+
+def name_vibratos(svg: str, expected: dict[str, list[str | None]]) -> str:
+    """Name each vibrato's wavy line, in the order each bar draws them, as Verovio makes up their ids.
+
+    A trill is drawn the same way, so it's counted, and left unnamed.
+    """
+    if not expected:
         return svg
     renamed = []
     for bar in MEASURE_GROUP.finditer(svg):
@@ -451,14 +459,12 @@ def name_vibratos(svg: str, root: ET.Element) -> str:
     return svg
 
 
-def name_articulations(svg: str, root: ET.Element) -> str:
-    """Name the articulations, bowings and harmonics drawn on each note or chord, by the symbol each is drawn with.
+def articulations_of(root: ET.Element) -> tuple[dict[str, dict[str, str | None]], dict[str, str]]:
+    """Return each note's articulations, bowings and harmonics, and each diamond's harmonic, by the note's id.
 
-    A violin's artificial harmonic is named on the diamond touched above its note.
+    A note's are each kind of mark's id, or None where it's there twice.
     """
-    from pipeline.marks import ON_NOTES
-
-    marks_of: dict[str, dict[str, str | None]] = {}  # By note, each kind of mark's id, or None where it's there twice.
+    marks_of: dict[str, dict[str, str | None]] = {}
     diamonds = {}
     for note in root.iter("note"):
         if note.get(DRAWN_AS) == "touching-pitch" and note.get(HARMONIC_MARK):
@@ -468,23 +474,32 @@ def name_articulations(svg: str, root: ET.Element) -> str:
                 if mark.tag in ON_NOTES and mark.get("id"):
                     kinds = marks_of.setdefault(note.get("id"), {})
                     kinds[mark.tag] = None if mark.tag in kinds else mark.get("id")
+    return marks_of, diamonds
+
+
+def name_articulations(svg: str, marks_of: dict[str, dict[str, str | None]], diamonds: dict[str, str]) -> str:
+    """Name the articulations, bowings and harmonics drawn on each note or chord, by the symbol each is drawn with.
+
+    A violin's artificial harmonic is named on the diamond touched above its note.
+    """
     if not marks_of and not diamonds:
         return svg
     owners = [(found, group_end(svg, found.start())) for found in OWNER_GROUP.finditer(svg)]
+    starts = [found.start() for found, _ in owners]
     renamed = []
     for owner, end in owners:
         if owner.group(2) == "note" and owner.group(1) in diamonds:
             renamed.append((owner, diamonds[owner.group(1)]))
-        inner = [found for found, _ in owners if owner.start() < found.start() < end]
+        inner = owners[bisect_right(starts, owner.start()):bisect_left(starts, end)]  # The notes of a chord.
         kinds: dict[str, str | None] = {}
-        for note_id in [owner.group(1), *(found.group(1) for found in inner)] if owner.group(2) == "chord" else [owner.group(1)]:
+        for note_id in [owner.group(1), *(found.group(1) for found, _ in inner)] if owner.group(2) == "chord" else [owner.group(1)]:
             for tag, mark_id in marks_of.get(note_id, {}).items():
                 kinds[tag] = None if tag in kinds else mark_id
         if not kinds:
             continue
         for artic in ARTIC_GROUP.finditer(svg, owner.end(), end):
             # An articulation of a note inside a chord is the chord's, and is named once, there.
-            if owner.group(2) == "chord" or not any(found.start() < artic.start() < found_end for found, found_end in owners if owner.start() < found.start() < end):
+            if owner.group(2) == "chord" or not any(found.start() < artic.start() < found_end for found, found_end in inner):
                 glyphs = GLYPH.findall(svg, artic.end(), group_end(svg, artic.start()))
                 tag = ARTICULATION_GLYPHS.get(glyphs[0]) if len(glyphs) == 1 else None
                 if tag and kinds.get(tag):
@@ -494,27 +509,78 @@ def name_articulations(svg: str, root: ET.Element) -> str:
     return svg
 
 
-def decorate(svg: str, root: ET.Element, space: float) -> str:
+@dataclass
+class Part:
+    """What one part gives the drawing: the notes with something to draw, each with its fret number's note, and the pairs joined."""
+
+    copies: dict[str, ET.Element]
+    notes: list[tuple[ET.Element, ET.Element | None]]
+    joined: list[tuple[str, ET.Element, ET.Element, ET.Element]]
+
+
+@dataclass
+class Marks:
+    """The marks a prepared score has for its pages, read once for them all.
+
+    Reading them from the score again for each page took longer than everything else an edit does:
+    a score of eleven pages was read through nearly a hundred times.
+    """
+
+    tab_rests: list[tuple[int, list[list[str]]]]
+    bars: dict[str, int]
+    capos: int
+    joins: set[str]
+    vibratos: dict[str, list[str | None]]
+    articulations: dict[str, dict[str, str | None]]
+    diamonds: dict[str, str]
+    fingerings: dict[str, list[ET.Element]]
+    parts: list[Part]
+
+    @classmethod
+    def of(cls, root: ET.Element) -> "Marks":
+        parts = []
+        for part in root.findall("part"):
+            tabs = set(tab_staves(part))
+            copies = notes_by_id(part)
+            notes = []
+            for note in part.iter("note"):
+                if not note.get("id") or (note.findtext("staff") or "1") in tabs:
+                    continue
+                copy = copies.get(note.get("id") + TAB_COPY)
+                if note.find("notations/technical") is not None or harmonic_of(note) is not None or (copy is not None and note.findtext("notehead") == "x"):
+                    notes.append((note, copy))
+            joined = [(tag, *pair) for tag in JOINED for pair in pairs_of(part, tag, NOTE_PAIRS[tag])]
+            parts.append(Part(copies, notes, joined))
+        articulations, diamonds = articulations_of(root)
+        return cls(
+            tab_rests=tab_rests(root),
+            bars={measure.get("id"): index for index, measure in enumerate(root.find("part").findall("measure"))},
+            capos=int(root.get(CAPO_LABELS) or 0),
+            joins={mark.get("id") for note in root.iter("note") for tag in JOINS for mark in note.iterfind(f"notations/{tag}") if mark.get("type") == "start" and mark.get("id")},
+            vibratos=vibratos_by_bar(root),
+            articulations=articulations,
+            diamonds=diamonds,
+            fingerings=fingerings_by_bar(root),
+            parts=parts,
+        )
+
+
+def decorate(svg: str, marks: Marks, space: float) -> str:
     """Draw a page's guitar and string marks that Verovio left out. `space` is a staff space in the drawing's units."""
     if "<g" not in svg:
         return svg
-    svg = name_tab_rests(svg, root)
-    svg = name_capo(svg, root)
-    svg = name_joins(svg, root)
-    svg = name_vibratos(svg, root)
-    svg = name_articulations(svg, root)
-    svg, texts = tag_fingerings(svg, root)
+    svg = name_tab_rests(svg, marks.tab_rests, marks.bars)
+    svg = name_capo(svg, marks.capos)
+    svg = name_joins(svg, marks.joins)
+    svg = name_vibratos(svg, marks.vibratos)
+    svg = name_articulations(svg, marks.articulations, marks.diamonds)
+    svg, texts = tag_fingerings(svg, marks.fingerings)
     places = drawn_notes(svg)
     pieces: list[str] = []
     circled, plucked = set(), set()
-    for part in root.findall("part"):
-        tabs = set(tab_staves(part))
-        copies = notes_by_id(part)
-        for note in part.iter("note"):
-            if (note.findtext("staff") or "1") in tabs or not note.get("id"):
-                continue
+    for part in marks.parts:
+        for note, copy in part.notes:
             note_id = note.get("id")
-            copy = copies.get(note_id + TAB_COPY)
             for technical in note.iterfind("notations/technical"):
                 for mark in technical.findall("fingering"):
                     if mark.get("id") in texts and mark.get(DRAWN_AS) == "string":
@@ -526,7 +592,7 @@ def decorate(svg: str, root: ET.Element, space: float) -> str:
                     where = places.get(copy.get("id")) if on_tab else places.get(note_id)
                     if where is not None:
                         pieces.append(bend_arrow(where[0], where[1], bend.findtext("bend-alter") or "", space, bend.get("id") or "", on_tab, where[2]))
-            if copy is not None and copy.find("pitch") is not None:
+            if copy is not None and copy.get("id") in places and copy.find("pitch") is not None:
                 if note.findtext("notehead") == "x":
                     svg = replace_fret(svg, copy.get("id"), "X")
                 elif (text := harmonic_text(note, copy)) is not None:
@@ -534,18 +600,17 @@ def decorate(svg: str, root: ET.Element, space: float) -> str:
             if harmonic_of(note) == "artificial" and note_id in places:
                 x, y, _ = places[note_id]
                 pieces.append(letter(x + HEAD_WIDTH * space / 2, y - 2.2 * space, "A.H.", space, note.get(HARMONIC_MARK), "harmonic", italic=True))
-        for tag, text in JOINED.items():
-            for start, first, last in pairs_of(part, tag, NOTE_PAIRS[tag]):
-                if not start.get("id"):
-                    continue
-                # The letter goes on the tablature, as MuseScore has it, or on the staff where the
-                # tablature has no slur: there's none, or a note of the two no string can play.
-                ends = [copies.get((note.get("id") or "") + TAB_COPY) for note in (first, last)]
-                lettered = DRAWN_TAB_SLUR if all(end is not None and end.find("pitch") is not None for end in ends) else DRAWN_SLUR
-                for suffix in (DRAWN_SLUR, DRAWN_TAB_SLUR):
-                    svg, made = slur_letter(svg, start.get("id") + suffix, text, space, start.get("id"))
-                    if made and suffix == lettered:
-                        pieces.append(made)
+        for tag, start, first, last in part.joined:
+            if not start.get("id"):
+                continue
+            # The letter goes on the tablature, as MuseScore has it, or on the staff where the
+            # tablature has no slur: there's none, or a note of the two no string can play.
+            ends = [part.copies.get((note.get("id") or "") + TAB_COPY) for note in (first, last)]
+            lettered = DRAWN_TAB_SLUR if all(end is not None and end.find("pitch") is not None for end in ends) else DRAWN_SLUR
+            for suffix in (DRAWN_SLUR, DRAWN_TAB_SLUR):
+                svg, made = slur_letter(svg, start.get("id") + suffix, JOINED[tag], space, start.get("id"))
+                if made and suffix == lettered:
+                    pieces.append(made)
     svg = circle_strings(svg, circled, space)
     svg = italic_plucks(svg, plucked)
     if not pieces:

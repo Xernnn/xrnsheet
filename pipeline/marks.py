@@ -410,6 +410,8 @@ def placed_lines(part: ET.Element, tag: str) -> list[tuple[tuple, tuple | None]]
 
     A line left open has no end, and runs to the end of the part.
     """
+    if next(part.iter(tag), None) is None:
+        return []  # Most parts have none, and each bar is read whole to find when a line begins.
     found: list[tuple[tuple, tuple | None]] = []
     opened: dict[str, tuple] = {}
     for context in contexts(part):

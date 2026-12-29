@@ -18,6 +18,7 @@ const PREVIEW_SECONDS = 0.4; // A note selected is heard this long, as MuseScore
 const POINTER_KEY = "pointer"; // The mouse or a finger holds one key at a time.
 const HELD_VOLUME = 0.3; // A key below, as loud as a note selected; a MIDI key by how hard it's struck.
 const SUSTAIN_PEDAL = 64, ALL_NOTES_OFF = 123;
+const KEYS_REST_AFTER = 20_000; // Milliseconds after the last key until their sound rests.
 const held = { voices: new Map(), pedal: false, pedalled: new Set() };
 // Strings from the highest, as tablature draws them: a guitar in standard tuning, a violin in fifths.
 const GUITAR = { strings: [64, 59, 55, 50, 45, 40], names: ["E", "B", "G", "D", "A", "E"], stops: 19, inlays: [3, 5, 7, 9, 15, 17, 19], double: [12] };
@@ -581,6 +582,23 @@ function keySound(part, midi) {
   return samples ? { ...USUAL_SOUND, samples } : USUAL_SOUND;
 }
 
+// The keys' own sound. Left open it keeps the sound card and a thread busy with silence for as long as
+// the window is open, so it rests a while after the last key, and wakes with the next.
+function keyAudio() {
+  keyPreview ??= new (window.AudioContext || window.webkitAudioContext)();
+  if (keyPreview.state === "suspended") keyPreview.resume();
+  restKeysLater();
+  return keyPreview;
+}
+
+function restKeysLater() {
+  clearTimeout(held.resting);
+  held.resting = setTimeout(() => {
+    if (held.voices.size || held.pedalled.size) restKeysLater();
+    else keyPreview?.suspend();
+  }, KEYS_REST_AFTER);
+}
+
 // A key pressed, by [key] ("pointer", or "midi:60" for a MIDI keyboard's): it sounds until letGo. A
 // key pressed again is damped first, as a piano's hammer stops the string it strikes again. A
 // recording is fetched the first time a key needs it; one let go before it came is heard briefly.
@@ -589,11 +607,11 @@ function holdKey(key, midi, part = activePart(), volume = HELD_VOLUME) {
   const voice = { letGo: null, released: false };
   held.voices.set(key, voice);
   try {
-    keyPreview ??= new (window.AudioContext || window.webkitAudioContext)();
+    keyAudio();
     const sound = keySound(part, midi);
     const begin = () => {
       if (held.voices.get(key) !== voice && !voice.released) return; // Pressed again meanwhile.
-      voice.letGo = heldVoice(keyPreview, sound, midi, volume);
+      voice.letGo = heldVoice(keyAudio(), sound, midi, volume);
       if (voice.released) voice.letGo();
     };
     if (sound.samples) loadRecording(recordingOf(sound.samples, midi).url, sound.samples).then(begin);
@@ -612,6 +630,7 @@ function letGo(key, now = false) {
   held.pedalled.delete(key);
   voice.released = true;
   voice.letGo?.();
+  restKeysLater(); // Its last sound dies away first.
 }
 
 function setPedal(down) {
@@ -643,13 +662,14 @@ function midiMessage(data) {
 function hearKey(midi, part = activePart()) {
   const sounded = sound => {
     try {
-      play(keyPreview, sound, midi, keyPreview.currentTime + 0.01, PREVIEW_SECONDS, 0.3);
+      const audio = keyAudio();
+      play(audio, sound, midi, audio.currentTime + 0.01, PREVIEW_SECONDS, 0.3);
     } catch {
       // Without sound the key still writes its note.
     }
   };
   try {
-    keyPreview ??= new (window.AudioContext || window.webkitAudioContext)();
+    keyAudio();
     const sound = keySound(part, midi);
     if (sound.samples) loadRecording(recordingOf(sound.samples, midi).url, sound.samples).then(() => sounded(sound));
     else sounded(sound);

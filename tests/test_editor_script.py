@@ -337,3 +337,37 @@ def test_a_lit_key_or_fret_is_titled_with_its_note_as_the_score_spells_it():
     assert unlit_keys == ["C4", "C♯4", "A♭4", "B♭4"], "and back to the plain names once they go out"
     assert lit_frets == ["G string, fret 1: G♯3", "G string, fret 3: B♭3", "B string, fret 0: behind the capo"]
     assert unlit_frets == ["G string, fret 1: A♭3", "G string, fret 3: B♭3", "B string, fret 0: behind the capo"]
+
+
+def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next():
+    """Left open, it kept the sound card and a thread busy with silence for as long as the window was open."""
+    stand_ins = """
+        const KEYS_REST_AFTER = 40, USUAL_SOUND = {};
+        const held = { voices: new Map(), pedal: false, pedalled: new Set() };
+        const window = { AudioContext: class { state = "running"; suspend() { this.state = "suspended"; } resume() { this.state = "running"; } } };
+        let keyPreview = null;
+        function activePart() { return 0; }
+        function keySound() { return {}; }
+        function heldVoice() { return () => {}; }
+        function play() {}
+        const wait = time => new Promise(resolve => setTimeout(resolve, time));
+    """
+    body = """
+        (async () => {
+          const seen = [];
+          holdKey("pointer", 60, 0, 0.3);
+          await wait(150);
+          seen.push(keyPreview.state); // Still held down.
+          letGo("pointer");
+          seen.push(keyPreview.state);
+          await wait(150);
+          seen.push(keyPreview.state);
+          hearKey(62, 0);
+          seen.push(keyPreview.state);
+          await wait(150);
+          seen.push(keyPreview.state);
+          console.log(JSON.stringify(seen));
+        })();
+    """
+    # The stand-ins come last, so they take the place of the page's functions of the same names.
+    assert run_script(page_functions() + "\n" + stand_ins + body) == ["running", "running", "suspended", "running", "suspended"]
