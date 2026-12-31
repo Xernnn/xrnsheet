@@ -526,3 +526,21 @@ def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next
     """
     # The stand-ins come last, so they take the place of the page's functions of the same names.
     assert run_script(page_functions() + "\n" + stand_ins + body) == ["running", "running", "suspended", "running", "suspended"]
+
+
+def test_two_drawings_of_a_page_are_the_same_whatever_names_were_made_up():
+    # One made-up name in some tens of thousands is an m and digits, like a measure's. Taken for one,
+    # it had a page nothing changed on drawn again.
+    source = (STATIC / "page.js").read_text(encoding="utf-8")
+    pattern = re.search(r"^const MADE_UP_NAMES = .*$", source, re.M)[0]
+    page = '<g id="{0}" class="layer"><g id="{1}" class="measure"><g id="note7" class="note id-{0} spanning id-note7"/></g></g>'
+    program = pattern + f"""
+const key = svg => svg.replace(MADE_UP_NAMES, "");
+const drawn = {json.dumps([page.format(name, "m12") for name in ("m411670", "q1x8dk3", "m41167a", "m93205")])};
+console.log(JSON.stringify([new Set(drawn.map(key)).size, key(drawn[0]), key({json.dumps(page.format("m411670", "m13"))}) !== key(drawn[0])]));
+"""
+    done = subprocess.run([NODE, "-e", program], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    same, key, another = json.loads(done.stdout)
+    assert (same, another) == (1, True)
+    assert key == '<g class="layer"><g id="m12" class="measure"><g id="note7" class="note  spanning id-note7"/></g></g>'
