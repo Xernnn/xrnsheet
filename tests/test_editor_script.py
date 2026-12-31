@@ -339,6 +339,37 @@ def test_a_lit_key_or_fret_is_titled_with_its_note_as_the_score_spells_it():
     assert unlit_frets == ["G string, fret 1: A♭3", "G string, fret 3: B♭3", "B string, fret 0: behind the capo"]
 
 
+def test_the_recordings_leave_the_memory_once_nothing_has_played_for_a_while():
+    """A piano's 30 take 150 MB decoded, and stayed for as long as the window was open."""
+    stand_ins = """
+        const RECORDINGS_REST_AFTER = 60, AUDIO_RATE = 44100;
+        const recordings = { buffers: new Map(), loading: new Map(), decoder: { decodeAudioData: async data => data }, warned: false, resting: null };
+        const held = { voices: new Map() }, practice = { follower: null }, playState = { starting: null };
+        let player = null, fetched = 0;
+        async function fetch() { fetched++; return { ok: true, arrayBuffer: async () => ({}) }; }
+        function shapeRecording() {}
+        const wait = time => new Promise(resolve => setTimeout(resolve, time));
+    """
+    body = """
+        (async () => {
+          const seen = [];
+          const kept = () => seen.push([recordings.buffers.size, fetched]);
+          player = {};
+          await Promise.all([loadRecording("a", null), loadRecording("b", null), loadRecording("a", null)]);
+          await wait(200);
+          kept(); // Still playing: the next time round a loop needs them.
+          player = null;
+          await wait(200);
+          kept();
+          await loadRecording("a", null);
+          kept(); // Played again, it's fetched again.
+          clearTimeout(recordings.resting);
+          console.log(JSON.stringify(seen));
+        })();
+    """
+    assert run_script(page_functions() + "\n" + stand_ins + body) == [[2, 2], [0, 2], [1, 3]]
+
+
 def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next():
     """Left open, it kept the sound card and a thread busy with silence for as long as the window was open."""
     stand_ins = """

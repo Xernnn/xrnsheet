@@ -64,8 +64,10 @@ const FILE_NAMES = ["C", "Cs", "D", "Ds", "E", "F", "Fs", "G", "Gs", "A", "As", 
 const DAMPER_SECONDS = 0.3;
 const SLOW_LOADING_MS = 1000; // Getting the recordings ready is mentioned only if it takes longer than this.
 // Each recording is fetched and decoded once, when something first needs it, and kept for every
-// player after: Play, Practice, the keys below and exported audio alike.
-const recordings = { buffers: new Map(), loading: new Map(), decoder: null, warned: false };
+// player after: Play, Practice, the keys below and exported audio alike. Decoded, a piano's take up to
+// 150 MB, so they're let go of once nothing has been played for a while, and decoded again if it is.
+const recordings = { buffers: new Map(), loading: new Map(), decoder: null, warned: false, resting: null };
+const RECORDINGS_REST_AFTER = 5 * 60_000; // Milliseconds after the last of them was asked for.
 const TICK = { strong: 1760, weak: 1320, seconds: 0.04, level: 0.35 }; // The metronome: higher on the first beat of a bar.
 const SLOWEST_SPEED = 10, FASTEST_SPEED = 300; // Percent of the written tempo, as MuseScore allows.
 const EARLY = 1e-9; // Places are sums of fractions, so a beat may land a hair before where it's due.
@@ -152,6 +154,7 @@ function bowed(source, set) {
 // Fetched and decoded the first time it's asked for, as its set's recordings are. One that can't be
 // had is null, and the instrument plays its stand-in instead, which is said once.
 function loadRecording(url, set) {
+  restRecordingsLater();
   if (!recordings.loading.has(url)) {
     recordings.loading.set(url, (async () => {
       const response = await fetch(url);
@@ -168,6 +171,16 @@ function loadRecording(url, set) {
     }));
   }
   return recordings.loading.get(url);
+}
+
+function restRecordingsLater() {
+  clearTimeout(recordings.resting);
+  recordings.resting = setTimeout(() => {
+    // Each time round a loop, and each note of someone followed, is played from them anew.
+    if (player || playState.starting || practice.follower || held.voices.size) { restRecordingsLater(); return; }
+    recordings.buffers.clear();
+    recordings.loading.clear();
+  }, RECORDINGS_REST_AFTER);
 }
 
 // How loud a recording is played. A stereo recording goes through the mixer's pan whole, so it
