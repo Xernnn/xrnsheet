@@ -68,6 +68,10 @@ const SLOW_LOADING_MS = 1000; // Getting the recordings ready is mentioned only 
 // 150 MB, so they're let go of once nothing has been played for a while, and decoded again if it is.
 const recordings = { buffers: new Map(), loading: new Map(), decoder: null, warned: false, resting: null };
 const RECORDINGS_REST_AFTER = 5 * 60_000; // Milliseconds after the last of them was asked for.
+// A note waiting for its time costs the browser work all the while it waits: with a long score's all waiting
+// from the start, ten seconds of sound took longer than that to make. So they're made this long before they
+// sound, in seconds, which leaves time for the page to be busy with something else in between.
+const MADE_AHEAD = 10;
 const TICK = { strong: 1760, weak: 1320, seconds: 0.04, level: 0.35 }; // The metronome: higher on the first beat of a bar.
 const SLOWEST_SPEED = 10, FASTEST_SPEED = 300; // Percent of the written tempo, as MuseScore allows.
 const EARLY = 1e-9; // Places are sums of fractions, so a beat may land a hair before where it's due.
@@ -438,24 +442,50 @@ function applyMixer(settings) {
 // Works with speakers or with an offline context, which is how the tests check what would be heard.
 // Nothing is played from `until` on, which is where a loop goes back to its start. A recorded
 // instrument plays the recordings readySamples has fetched, and its stand-in for any it hasn't.
+// It's all made at once, or with `ahead` only as far as upTo is told, in seconds of the context's
+// clock, which says whether there's more.
 function schedule(audio, data, from, zero, speed = 1, until = Infinity, options = {}) {
   const clock = clockFor(data, speed);
   const at = place => zero + clock(place) - clock(from);
   const nodes = options.nodes ?? mixerNodes(audio, options.mixer);
+  const waiting = [];
+  const wait = (when, make) => waiting.push({ when, make });
   const notes = data.notes.filter(note => note.start >= from && note.start < until && (!options.only || options.only(note)));
   for (const note of notes) {
-    const ends = Math.min(note.start + note.length, until);
-    play(audio, soundOf(data, note), note.midi, at(note.start), at(ends) - at(note.start), 0.4 * note.volume ** 2, nodes.part(note.part ?? 0).gain);
+    const begins = at(note.start), ends = at(Math.min(note.start + note.length, until));
+    wait(begins, () => play(audio, soundOf(data, note), note.midi, begins, ends - begins, 0.4 * note.volume ** 2, nodes.part(note.part ?? 0).gain));
   }
   const chords = options.chords === false ? [] : data.chords.filter(chord => chord.start + chord.length > from && chord.start < until);
   for (const chord of chords) {
-    const begins = Math.max(chord.start, from);
-    const ends = Math.min(chord.start + chord.length, until);
-    for (const midi of chord.midi) play(audio, CHORD_SOUND, midi, at(begins), at(ends) - at(begins), CHORD_VOLUME, nodes.chords.gain);
+    const begins = at(Math.max(chord.start, from)), ends = at(Math.min(chord.start + chord.length, until));
+    for (const midi of chord.midi) wait(begins, () => play(audio, CHORD_SOUND, midi, begins, ends - begins, CHORD_VOLUME, nodes.chords.gain));
   }
   const beats = options.metronome ? beatsBetween(data, from, Math.min(until, data.total)) : [];
-  for (const beat of beats) tick(audio, at(beat.place), beat.strong, nodes.metronome.gain);
-  return { notes, chords, beats, at, nodes };
+  for (const beat of beats) wait(at(beat.place), () => tick(audio, at(beat.place), beat.strong, nodes.metronome.gain));
+  waiting.sort((first, second) => first.when - second.when);
+  let made = 0;
+  const upTo = time => {
+    while (made < waiting.length && waiting[made].when < time) waiting[made++].make();
+    return made < waiting.length;
+  };
+  if (!options.ahead) upTo(Infinity);
+  return { notes, chords, beats, at, nodes, upTo };
+}
+
+// What's playing is made a little ahead of what's heard, for as long as it plays.
+function keepAhead(upTo) {
+  if (upTo(player.audio.currentTime + MADE_AHEAD)) player.timers.push(setTimeout(() => { if (player) keepAhead(upTo); }, 1000));
+}
+
+// The same for a file, whose rendering stops for it now and then. Firefox can't stop one.
+function renderAhead(audio, upTo) {
+  const make = time => {
+    restRecordingsLater(); // They're still needed.
+    if (!upTo(audio.suspend ? time + 2 * MADE_AHEAD : Infinity)) return;
+    audio.suspend(time + MADE_AHEAD).then(() => make(time + MADE_AHEAD)).finally(() => audio.resume());
+  };
+  make(0);
+  return audio.startRendering();
 }
 
 // A plain 16-bit WAV, which any program can open: one channel, or the left and right of a stereo one.
@@ -500,8 +530,8 @@ function saveAudio() {
     const data = await readySamples(await fetchPlayback());
     const seconds = clockFor(data, 1)(data.total) + AUDIO_TAIL_SECONDS;
     const audio = new OfflineAudioContext(2, Math.ceil(seconds * AUDIO_RATE), AUDIO_RATE);
-    schedule(audio, data, 0, 0, 1, Infinity, { metronome: playState.metronome, chords: playState.chords, mixer: mixerForPlayback() });
-    const rendered = await audio.startRendering();
+    const { upTo } = schedule(audio, data, 0, 0, 1, Infinity, { metronome: playState.metronome, chords: playState.chords, mixer: mixerForPlayback(), ahead: true });
+    const rendered = await renderAhead(audio, upTo);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(wavFile([rendered.getChannelData(0), rendered.getChannelData(1)], AUDIO_RATE));
     link.download = savedName(".wav");
@@ -570,7 +600,8 @@ function playCycle(from, until, zero) {
   const { audio, data } = player;
   const speed = player.cycles.length ? nextSpeed(player.speed) : player.speed;
   player.speed = speed;
-  const { notes, chords, at } = schedule(audio, data, from, zero, speed, until, { metronome: playState.metronome, chords: playState.chords, nodes: player.nodes, only: hearing() });
+  const { notes, chords, at, upTo } = schedule(audio, data, from, zero, speed, until, { metronome: playState.metronome, chords: playState.chords, nodes: player.nodes, only: hearing(), ahead: true });
+  keepAhead(upTo);
   player.cycles.push({ from, until, zero, clock: clockFor(data, speed) });
   if (player.cycles.length > 1) player.timers.push(setTimeout(() => showSpeed(speed), Math.max(0, (zero - audio.currentTime) * 1000)));
   for (const note of notes) {
