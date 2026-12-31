@@ -5,7 +5,7 @@ const http = require('node:http')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const { test } = require('node:test')
 const desktop = require('../server')
@@ -257,4 +257,18 @@ test('the real server keeps an opened score in the given folder, and stops once 
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
   }
+})
+
+test("the app's compiled server is used although unpacking gives its files new dates", () => {
+  const folder = tempDir()
+  fs.writeFileSync(path.join(folder, 'staged.py'), 'READY = True\n')
+  const compile = fs.readFileSync(path.join(__dirname, '..', 'stage.sh'), 'utf8').split('\n').find(line => line.includes('-m compileall'))
+  const env = { ...process.env, PYTHON: 'python3', STAGE: folder }
+  assert.equal(spawnSync('bash', ['-c', compile], { env }).status, 0)
+  const later = new Date(Date.now() + 60_000)
+  fs.utimesSync(path.join(folder, 'staged.py'), later, later)
+  // Python says with -v where it takes each module's code from.
+  const said = spawnSync('python3', ['-v', '-c', 'import staged'], { cwd: folder, env: desktop.childEnv(env), encoding: 'utf8' }).stderr
+  assert.match(said, /code object from '[^']*staged[^']*\.pyc'/)
+  assert.doesNotMatch(said, /bytecode is stale for '?staged/)
 })
