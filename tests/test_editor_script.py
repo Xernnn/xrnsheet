@@ -163,6 +163,89 @@ def test_the_counters_read_and_write_a_time_and_a_measure_and_beat():
     assert found[14:] == [{"measure": "2", "beat": 2}, 4], "with no numbers from the score, measures are counted from 1"
 
 
+def test_a_long_scores_notes_are_made_shortly_before_they_sound():
+    """All of them waiting from the start, a score of a few thousand notes took the browser longer than it lasts."""
+    body = """
+        const DATA = {
+          tempo: 60, total: 600, bars: [{ index: 0, start: 0, length: 600, full: 600, beats: 4, beatType: 4 }],
+          notes: Array.from({ length: 600 }, (_, start) => ({ start: 599 - start, length: 1, midi: 60, volume: 0.5, part: 0 })),
+          chords: [{ start: 2, length: 4, midi: [48] }, { start: 300, length: 4, midi: [48, 52] }],
+        };
+        const MADE_AHEAD = 10, CHORD_SOUND = {}, CHORD_VOLUME = 0.1, PAN_LAW = 1, QUIETEST_DB = -60;
+        const playState = { metronome: true, chords: true }, page = { dataset: {} };
+        let made = [], player = null, later = [];
+        const $ = () => page;
+        function soundOf() { return {}; }
+        function play(audio, sound, midi, at, length) { made.push([at, midi, length]); }
+        function tick(audio, at) { made.push([at, "tick", 0]); }
+        function hearing() { return null; }
+        function restRecordingsLater() {}
+        const strip = () => ({ gain: {} });
+        const nodes = () => ({ part: strip, chords: strip(), metronome: strip() });
+        const sorted = list => list.toSorted((a, b) => a[0] - b[0] || String(a).localeCompare(String(b)));
+        const setTimeout = (then, wait) => { later.push({ at: player.audio.currentTime + wait / 1000, then }); return later.length; };
+
+        schedule({}, DATA, 100, 7, 1, 500, { metronome: true, nodes: nodes() });
+        const atOnce = sorted(made);
+        made = [];
+        player = { audio: { currentTime: 0 }, data: DATA, nodes: nodes(), speed: 1, timers: [], cycles: [], loop: null };
+        function showSounding() {}
+        function stopPlaying() {}
+        playCycle(100, 500, 7);
+        const first = made.length;
+        let late = 0, most = 0;
+        while (later.length) { // The clock goes from one timer to the next.
+          later.sort((a, b) => a.at - b.at);
+          const due = later.shift(), before = made.length;
+          player.audio.currentTime = Math.max(player.audio.currentTime, due.at);
+          due.then();
+          for (const [at] of made.slice(before)) late += at < player.audio.currentTime + 5;
+          most = Math.max(most, made.filter(([at]) => at > player.audio.currentTime).length);
+        }
+        console.log(JSON.stringify({ first, most, late, all: atOnce.length, same: JSON.stringify(sorted(made)) === JSON.stringify(atOnce), notes: page.dataset.notes }));
+    """
+    found = run_script(playback_program(body))
+    assert found == {"first": 6, "most": found["most"], "late": 0, "all": 802, "same": True, "notes": 400}
+    assert found["most"] <= 24, "ten seconds of a note and a tick a second, and a chord"
+
+
+def test_audio_saved_to_a_file_is_made_a_stretch_at_a_time_with_every_note_in_it():
+    body = """
+        const DATA = { tempo: 60, total: 95, notes: Array.from({ length: 95 }, (_, start) => ({ start, length: 1, midi: 60, volume: 0.5, part: 0 })), chords: [] };
+        const MADE_AHEAD = 10;
+        let made = [], most = 0;
+        function soundOf() { return {}; }
+        function play(audio, sound, midi, at) { made.push(at); }
+        function restRecordingsLater() {}
+        const nodes = { part: () => ({ gain: {} }), chords: {}, metronome: {} };
+        // Stops where it's asked to, as a browser's does, and refuses a place it has passed.
+        class Rendering {
+          stops = []; now = 0;
+          suspend(time) { if (time <= this.now) throw new Error("passed"); return new Promise(stopped => this.stops.push({ time, stopped })); }
+          resume() { this.resumed(); }
+          async startRendering() {
+            while (this.stops.length) {
+              const { time, stopped } = this.stops.shift();
+              this.now = time;
+              most = Math.max(most, made.filter(at => at > time).length);
+              await new Promise(resumed => { this.resumed = resumed; stopped(); });
+            }
+            return "sound";
+          }
+        }
+        (async () => {
+          const seen = [];
+          for (const audio of [new Rendering(), Object.assign(new Rendering(), { suspend: undefined })]) { // Firefox's can't stop.
+            made = []; most = 0;
+            const { upTo } = schedule(audio, DATA, 0, 0, 1, Infinity, { chords: false, nodes, ahead: true });
+            seen.push([await renderAhead(audio, upTo), most <= 20, made.length, made.every((at, index) => at === index)]);
+          }
+          console.log(JSON.stringify(seen));
+        })();
+    """
+    assert run_script(playback_program(body)) == [["sound", True, 95, True], ["sound", True, 95, True]]
+
+
 def test_a_loop_goes_round_the_selection_wherever_it_is_first_played():
     bars = [{"start": 0, "length": 4, "index": 0}, {"start": 4, "length": 4, "index": 1}, {"start": 8, "length": 4, "index": 0}, {"start": 12, "length": 4, "index": 1}]
     events = {"a": [0, 1, 1], "b": [1, 2, 2], "c": [0, 3, 1]}
@@ -339,6 +422,78 @@ def test_a_lit_key_or_fret_is_titled_with_its_note_as_the_score_spells_it():
     assert unlit_frets == ["G string, fret 1: A♭3", "G string, fret 3: B♭3", "B string, fret 0: behind the capo"]
 
 
+def test_the_recordings_leave_the_memory_once_nothing_has_played_for_a_while():
+    """A piano's 30 take 150 MB decoded, and stayed for as long as the window was open."""
+    stand_ins = """
+        const RECORDINGS_REST_AFTER = 60, AUDIO_RATE = 44100;
+        const recordings = { buffers: new Map(), loading: new Map(), decoder: { decodeAudioData: async data => data }, warned: false, resting: null };
+        const held = { voices: new Map() }, practice = { follower: null }, playState = { starting: null };
+        let player = null, fetched = 0;
+        async function fetch() { fetched++; return { ok: true, arrayBuffer: async () => ({}) }; }
+        function shapeRecording() {}
+        const wait = time => new Promise(resolve => setTimeout(resolve, time));
+    """
+    body = """
+        (async () => {
+          const seen = [];
+          const kept = () => seen.push([recordings.buffers.size, fetched]);
+          player = {};
+          await Promise.all([loadRecording("a", null), loadRecording("b", null), loadRecording("a", null)]);
+          await wait(200);
+          kept(); // Still playing: the next time round a loop needs them.
+          player = null;
+          await wait(200);
+          kept();
+          await loadRecording("a", null);
+          kept(); // Played again, it's fetched again.
+          clearTimeout(recordings.resting);
+          console.log(JSON.stringify(seen));
+        })();
+    """
+    assert run_script(page_functions() + "\n" + stand_ins + body) == [[2, 2], [0, 2], [1, 3]]
+
+
+def test_nothing_asks_how_a_score_plays_once_it_has_been_left():
+    """A sheet still being read, opened just after a score, was asked for its notes, and the server failed on it."""
+    stand_ins = """
+        const playState = { wanted: 0 }, practice = {}, page = {}, asked = [];
+        let player = null, scoreId = null, score = null, sheets = [], refuses = false;
+        const $ = () => page;
+        function stopPlaying() {}
+        function timeText() { return ""; }
+        function drawPracticeState() {}
+        function message() {}
+        function drawHistory() {}
+        function drawTiles() {}
+        function toast() {}
+        function closeScore() { forgetPlayback(); scoreId = null; }
+        async function fetchPlayback() { asked.push(scoreId); return null; }
+        async function request() {
+          await wait(600); // Longer than the position waits to be asked for.
+          if (refuses) throw new Error("The server didn't answer.");
+          return {};
+        }
+        const wait = time => new Promise(resolve => setTimeout(resolve, time));
+        const open = id => { scoreId = id; score = { title: id }; refreshPosition(); };
+    """
+    body = """
+        (async () => {
+          open("first");
+          forgetPlayback();
+          scoreId = "a sheet being read"; score = null;
+          await wait(500);
+          open("deleted");
+          await removeSheet("deleted");
+          refuses = true;
+          open("kept");
+          await removeSheet("kept");
+          await wait(500);
+          console.log(JSON.stringify(asked));
+        })();
+    """
+    assert run_script(page_functions() + "\n" + stand_ins + body) == ["kept"]
+
+
 def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next():
     """Left open, it kept the sound card and a thread busy with silence for as long as the window was open."""
     stand_ins = """
@@ -371,3 +526,21 @@ def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next
     """
     # The stand-ins come last, so they take the place of the page's functions of the same names.
     assert run_script(page_functions() + "\n" + stand_ins + body) == ["running", "running", "suspended", "running", "suspended"]
+
+
+def test_two_drawings_of_a_page_are_the_same_whatever_names_were_made_up():
+    # One made-up name in some tens of thousands is an m and digits, like a measure's. Taken for one,
+    # it had a page nothing changed on drawn again.
+    source = (STATIC / "page.js").read_text(encoding="utf-8")
+    pattern = re.search(r"^const MADE_UP_NAMES = .*$", source, re.M)[0]
+    page = '<g id="{0}" class="layer"><g id="{1}" class="measure"><g id="note7" class="note id-{0} spanning id-note7"/></g></g>'
+    program = pattern + f"""
+const key = svg => svg.replace(MADE_UP_NAMES, "");
+const drawn = {json.dumps([page.format(name, "m12") for name in ("m411670", "q1x8dk3", "m41167a", "m93205")])};
+console.log(JSON.stringify([new Set(drawn.map(key)).size, key(drawn[0]), key({json.dumps(page.format("m411670", "m13"))}) !== key(drawn[0])]));
+"""
+    done = subprocess.run([NODE, "-e", program], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    same, key, another = json.loads(done.stdout)
+    assert (same, another) == (1, True)
+    assert key == '<g class="layer"><g id="m12" class="measure"><g id="note7" class="note  spanning id-note7"/></g></g>'

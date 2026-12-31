@@ -489,9 +489,11 @@ async function removeSheet(id) {
   const named = !sheet || sheet.status === "ready" ? `“${(sheet ?? score)?.title || "Untitled score"}”` : sheetName(sheet);
   const open = id === scoreId && Boolean(score);
   let data;
+  if (open) clearTimeout(playState.wanted); // Its position isn't asked for on its way out.
   try {
     data = await request(`/api/scores/${id}`, { method: "DELETE" });
   } catch (error) {
+    if (open) refreshPosition();
     message(error.message);
     drawHistory();
     return;
@@ -576,8 +578,9 @@ async function poll(wait = POLL_MS) {
 // The names Verovio makes up for what it draws differ every time a page is drawn: the page's own,
 // which its style sheet is written for, and those of everything without a name in the score. The
 // score's own names, of its notes, measures and marks, don't, so two drawings that differ in nothing
-// else are the same page.
-const MADE_UP_NAMES = /<style[^>]*>[^<]*<\/style>| id="(?!(?:note|mark|m|p\d+m)\d+")[^"]*"|xlink:href="#[^"]*"|\bid-(?!(?:note|mark|m|p\d+m)\d+\b)[\w-]+|(?<=Milestone)(?:End|Start)? [\w-]+/g;
+// else are the same page. A made-up name is a letter and up to seven letters or digits, and one in some
+// tens of thousands is m411670: an m with more digits than a score has measures isn't a measure's.
+const MADE_UP_NAMES = /<style[^>]*>[^<]*<\/style>| id="(?!(?:note\d+|mark\d+|m\d{1,4}|p\d+m\d+)")[^"]*"|xlink:href="#[^"]*"|\bid-(?!(?:note\d+|mark\d+|m\d{1,4}|p\d+m\d+)(?![\w-]))[\w-]+|(?<=Milestone)(?:End|Start)? [\w-]+/g;
 // What each page on the desk was drawn from, so a page an edit didn't change is left as it is.
 let drawnPages = [];
 

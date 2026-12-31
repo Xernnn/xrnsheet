@@ -38,7 +38,9 @@ COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
 
 # Check that this Python can run the server the app carries, before building around it.
 (cd "$STAGE" && "$PYTHON" -c "import app.server") || { echo "$PYTHON can't run xrnsheet's server. Install requirements.txt into it." >&2; exit 1; }
-"$PYTHON" -m compileall -q "$STAGE"
+# Unpacked from the AppImage, every file has a new date, and by its date compiled code looks out of date: each start
+# compiled all of the server again. This way it's used whatever the date, and nothing here changes once it's packed.
+"$PYTHON" -m compileall -q --invalidation-mode unchecked-hash "$STAGE"
 
 # The server runs from the app's copy, so it's told where this checkout gathers corrections for retraining.
 printf '{\n  "python": "%s",\n  "corrections": "%s",\n  "commit": "%s"\n}\n' "$PYTHON" "$REPO/data/corrections" "$COMMIT" > build/desktop.json
