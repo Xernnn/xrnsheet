@@ -453,6 +453,47 @@ def test_the_recordings_leave_the_memory_once_nothing_has_played_for_a_while():
     assert run_script(page_functions() + "\n" + stand_ins + body) == [[2, 2], [0, 2], [1, 3]]
 
 
+def test_nothing_asks_how_a_score_plays_once_it_has_been_left():
+    """A sheet still being read, opened just after a score, was asked for its notes, and the server failed on it."""
+    stand_ins = """
+        const playState = { wanted: 0 }, practice = {}, page = {}, asked = [];
+        let player = null, scoreId = null, score = null, sheets = [], refuses = false;
+        const $ = () => page;
+        function stopPlaying() {}
+        function timeText() { return ""; }
+        function drawPracticeState() {}
+        function message() {}
+        function drawHistory() {}
+        function drawTiles() {}
+        function toast() {}
+        function closeScore() { forgetPlayback(); scoreId = null; }
+        async function fetchPlayback() { asked.push(scoreId); return null; }
+        async function request() {
+          await wait(600); // Longer than the position waits to be asked for.
+          if (refuses) throw new Error("The server didn't answer.");
+          return {};
+        }
+        const wait = time => new Promise(resolve => setTimeout(resolve, time));
+        const open = id => { scoreId = id; score = { title: id }; refreshPosition(); };
+    """
+    body = """
+        (async () => {
+          open("first");
+          forgetPlayback();
+          scoreId = "a sheet being read"; score = null;
+          await wait(500);
+          open("deleted");
+          await removeSheet("deleted");
+          refuses = true;
+          open("kept");
+          await removeSheet("kept");
+          await wait(500);
+          console.log(JSON.stringify(asked));
+        })();
+    """
+    assert run_script(page_functions() + "\n" + stand_ins + body) == ["kept"]
+
+
 def test_the_keys_sound_rests_a_while_after_the_last_key_and_wakes_with_the_next():
     """Left open, it kept the sound card and a thread busy with silence for as long as the window was open."""
     stand_ins = """

@@ -918,9 +918,11 @@ function popupFor(buttonId, popupId) {
 }
 
 // Another score starts from its beginning, with no loop. A Play still waiting for its notes and
-// recordings was the last score's, and doesn't start once they come.
+// recordings was the last score's, and doesn't start once they come. Nor is the position asked for
+// that was about to be: the new one may be a sheet still being read, with nothing to play.
 function forgetPlayback() {
   stopPlaying();
+  clearTimeout(playState.wanted);
   Object.assign(playState, { place: 0, looping: false, loop: null, data: null, chosen: null, starting: null });
   drawPracticeState();
   $("timeCounter").value = timeText(0);

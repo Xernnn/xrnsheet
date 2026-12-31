@@ -489,9 +489,11 @@ async function removeSheet(id) {
   const named = !sheet || sheet.status === "ready" ? `“${(sheet ?? score)?.title || "Untitled score"}”` : sheetName(sheet);
   const open = id === scoreId && Boolean(score);
   let data;
+  if (open) clearTimeout(playState.wanted); // Its position isn't asked for on its way out.
   try {
     data = await request(`/api/scores/${id}`, { method: "DELETE" });
   } catch (error) {
+    if (open) refreshPosition();
     message(error.message);
     drawHistory();
     return;
